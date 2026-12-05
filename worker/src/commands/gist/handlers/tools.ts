@@ -1,0 +1,116 @@
+import { Effect, Match, Option, Schema } from "effect";
+import type { MessageComponentInteraction } from "effecord/model/interaction";
+import { ComponentType } from "effecord/model/message";
+import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
+import { GistConstants } from "../constants";
+import { ToolAction } from "../domain";
+import { GistPayloads } from "../payloads";
+import { GistCore } from "../wasm";
+import { HandlerContext } from "./context";
+
+const decodeToolAction = Schema.decodeUnknownOption(ToolAction);
+
+const handleToolSelect = (
+  ctx: FeatureDispatchContext,
+  interaction: MessageComponentInteraction,
+): Effect.Effect<FeatureResponse> =>
+  Effect.succeed(
+    HandlerContext.deferEphemeral(
+      ctx,
+      Effect.gen(function* () {
+        const actionOpt =
+          interaction.data.componentType === ComponentType.enums.StringSelect
+            ? Option.fromUndefinedOr(interaction.data.values[0]).pipe(
+                Option.flatMap((v) => decodeToolAction(v)),
+              )
+            : Option.none();
+
+        if (Option.isNone(actionOpt)) {
+          yield* HandlerContext.patchOriginalError(
+            ctx,
+            "Invalid Tool",
+            "Unknown tool option selected.",
+          );
+          return;
+        }
+
+        const message = yield* HandlerContext.extractMessage(interaction);
+        const { raw, gzipBytes } = yield* HandlerContext.loadHistoryFromMessage(
+          message,
+          ctx.fetcher,
+        );
+
+        yield* Match.value(actionOpt.value).pipe(
+          Match.when("adv", () =>
+            Effect.gen(function* () {
+              const view = yield* GistCore.inspectAdvanceView(raw);
+              if (view.inlineOk) {
+                yield* HandlerContext.patchOriginalV2(
+                  ctx,
+                  GistPayloads.ephemeralNoticeComponents(
+                    `Advance View — ${view.title} (v${view.version})`,
+                    view.formattedText,
+                  ),
+                );
+              } else {
+                yield* HandlerContext.patchOriginalV1(
+                  ctx,
+                  GistPayloads.overflowV1({
+                    title: `Advance View — ${view.title} (v${view.version})`,
+                    summary: `Formatted output exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full view attached.`,
+                    filename: `advance-v${view.version}.txt`,
+                    text: view.formattedText,
+                  }),
+                );
+              }
+            }),
+          ),
+          Match.when("blm", () =>
+            Effect.gen(function* () {
+              const view = yield* GistCore.inspectBlame(raw);
+              if (view.inlineOk) {
+                yield* HandlerContext.patchOriginalV2(
+                  ctx,
+                  GistPayloads.ephemeralNoticeComponents(
+                    `Blame — ${view.title} (v${view.version})`,
+                    view.formattedText,
+                  ),
+                );
+              } else {
+                yield* HandlerContext.patchOriginalV1(
+                  ctx,
+                  GistPayloads.overflowV1({
+                    title: `Blame — ${view.title} (v${view.version})`,
+                    summary: `Blame output exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full blame attached.`,
+                    filename: `blame-v${view.version}.txt`,
+                    text: view.formattedText,
+                  }),
+                );
+              }
+            }),
+          ),
+          Match.when("meta", () =>
+            Effect.gen(function* () {
+              const meta = yield* GistCore.inspectMetadata(raw, gzipBytes);
+              yield* HandlerContext.patchOriginalV2(
+                ctx,
+                GistPayloads.metadataResponseComponents(meta),
+              );
+            }),
+          ),
+          Match.when("raw", () =>
+            Effect.gen(function* () {
+              const view = yield* GistCore.inspectAdvanceView(raw);
+              yield* HandlerContext.patchOriginalV1(ctx, GistPayloads.rawSourceV1(view));
+            }),
+          ),
+          Match.exhaustive,
+        );
+      }),
+      "Tool Inspection Failed",
+    ),
+  );
+
+export const ToolHandlers = {
+  handleToolSelect,
+} as const;

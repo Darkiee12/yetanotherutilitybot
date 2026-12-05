@@ -1,0 +1,30 @@
+import type { AllowedMentions } from "effecord/model/message";
+import { MessageBitSet } from "effecord/model/message";
+
+export const DiscordConstants = {
+  API_BASE_DEFAULT: "https://discord.com/api/v10",
+  SIGNATURE_HEADER: "x-signature-ed25519",
+  TIMESTAMP_HEADER: "x-signature-timestamp",
+  CONTENT_TYPE_JSON: "application/json",
+  STATUS_OK: 200,
+  STATUS_BAD_REQUEST: 400,
+  STATUS_UNAUTHORIZED: 401,
+  STATUS_NOT_FOUND: 404,
+  STATUS_METHOD_NOT_ALLOWED: 405,
+  STATUS_TOO_MANY_REQUESTS: 429,
+  STATUS_INTERNAL_ERROR: 500,
+  MAX_RATE_LIMIT_RETRIES: 3,
+  MAX_RETRY_AFTER_MS: 25_000,
+  FALLBACK_RETRY_AFTER_MS: 1_000,
+  PERMISSION_ADMINISTRATOR: 1n << 3n,
+  PERMISSION_VIEW_CHANNEL: 1n << 10n,
+  PERMISSION_MANAGE_MESSAGES: 1n << 13n,
+  PERMISSION_READ_MESSAGE_HISTORY: 1n << 16n,
+  FLAG_EPHEMERAL: new MessageBitSet({ bits: 0n }).add("Ephemeral"),
+  FLAG_COMPONENTS_V2: new MessageBitSet({ bits: 0n }).add("IsComponentsV2"),
+  FLAG_EPHEMERAL_V2: new MessageBitSet({ bits: 0n }).add("Ephemeral").add("IsComponentsV2"),
+  ALLOWED_MENTIONS_NONE: { parse: [] } satisfies AllowedMentions,
+  RAW_FLAG_EPHEMERAL: 64,
+  RAW_FLAG_COMPONENTS_V2: 32768,
+  RAW_FLAG_EPHEMERAL_V2: 32768 | 64,
+} as const;

@@ -1,0 +1,618 @@
+import { Array as Arr, Effect, Match, Option, Result, Schema } from "effect";
+import { Components, EmbedBuilder, ModalBuilder } from "effecord/builders";
+import { InteractionResponse } from "effecord/interactions";
+import {
+  type ContainerChildComponent,
+  type Embed,
+  type MessageComponent,
+  type SelectDefaultValue,
+  type SelectOption,
+} from "effecord/model/message";
+import type { RoleId } from "effecord/model/role";
+import type { UserId } from "effecord/model/user";
+import {
+  type CreateInteractionResponseBody,
+  EditMessageBody,
+  EditWebhookMessageBody,
+  ExecuteWebhookBody,
+  type UploadFile,
+} from "effecord/rest";
+import { DiscordConstants } from "../../shared/constants";
+import { DiscordClient } from "../../shared/discord";
+import { GistConstants } from "./constants";
+import { CustomId } from "./custom-id";
+import type { Principal } from "./domain";
+import type {
+  CardRender,
+  CommitInspect,
+  DiffInspect,
+  FormattedView,
+  HeadModal,
+  LogPage,
+  MetadataInspect,
+  PrepareDraftResult,
+  StaleConflict,
+} from "./wasm";
+
+const utf8Encoder = new TextEncoder();
+
+const encodeEditMessageJson = Schema.encodeEffect(Schema.fromJsonString(EditMessageBody));
+const encodeEditWebhookJson = Schema.encodeEffect(Schema.fromJsonString(EditWebhookMessageBody));
+const encodeExecuteWebhookJson = Schema.encodeEffect(Schema.fromJsonString(ExecuteWebhookBody));
+
+const DEADLINE_OPTIONS: readonly [
+  SelectOption,
+  SelectOption,
+  SelectOption,
+  SelectOption,
+  SelectOption,
+] = [
+  Components.selectOption({ label: "Unlimited", value: "unlimited", description: "No edit deadline" }),
+  Components.selectOption({ label: "1 Hour", value: "1h", description: "Lock edits after 1 hour" }),
+  Components.selectOption({ label: "24 Hours", value: "24h", description: "Lock edits after 24 hours" }),
+  Components.selectOption({ label: "7 Days", value: "7d", description: "Lock edits after 7 days" }),
+  Components.selectOption({ label: "30 Days", value: "30d", description: "Lock edits after 30 days" }),
+];
+
+const TOOL_OPTIONS: readonly [SelectOption, SelectOption, SelectOption, SelectOption] = [
+  Components.selectOption({
+    label: "Advance View",
+    value: "adv",
+    description: "Line-numbered view of HEAD",
+  }),
+  Components.selectOption({
+    label: "Blame",
+    value: "blm",
+    description: "Line-by-line authorship history",
+  }),
+  Components.selectOption({
+    label: "Metadata",
+    value: "meta",
+    description: "Stats, permissions, and top contributors",
+  }),
+  Components.selectOption({
+    label: "Copy Raw Source",
+    value: "raw",
+    description: "V1 mobile-copyable source and file download",
+  }),
+];
+
+const toSelectDefaultValue = (principal: Principal): SelectDefaultValue =>
+  Match.value(principal.kind).pipe(
+    Match.when("user", () => Components.userDefaultValue(BigInt(principal.id) as UserId)),
+    Match.when("role", () => Components.roleDefaultValue(BigInt(principal.id) as RoleId)),
+    Match.exhaustive,
+  );
+
+const buildContainer = (
+  children: ReadonlyArray<ContainerChildComponent>,
+  accentColor: number,
+): MessageComponent =>
+  Result.getOrThrow(Components.containerOf(children, { accentColor }));
+
+const publicCard = (card: CardRender): MessageComponent =>
+  buildContainer(
+    [
+      Components.textDisplay(card.headerText),
+      Components.textDisplay(card.bodyText),
+      Components.smallSeparator({ divider: true }),
+      Components.actionRow([
+        Components.primaryButton({
+          customId: CustomId.encodeUpdateButton(),
+          label: "Update",
+        }),
+        Components.secondaryButton({
+          customId: CustomId.encodeLogPage(0),
+          label: "Log",
+        }),
+        Components.secondaryButton({
+          customId: CustomId.encodeSettingButton(),
+          label: "Setting",
+        }),
+      ]),
+      Components.actionRow(
+        Components.stringSelect({
+          customId: CustomId.encodeToolSelect(),
+          placeholder: "Inspect & Tools...",
+          options: TOOL_OPTIONS,
+        }),
+      ),
+      Components.file(Components.attachmentMedia(GistConstants.HISTORY_FILENAME), {
+        spoiler: true,
+      }),
+    ],
+    GistConstants.ACCENT_PUBLIC_CARD,
+  );
+
+const publicCardReplyBody = (card: CardRender): CreateInteractionResponseBody =>
+  InteractionResponse.reply({
+    components: [publicCard(card)],
+    componentsV2: true,
+    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+  });
+
+const encodePublicCardPatchJson = (card: CardRender): Effect.Effect<string, Schema.SchemaError> =>
+  encodeEditMessageJson({
+    components: [publicCard(card)],
+    flags: DiscordConstants.FLAG_COMPONENTS_V2,
+    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+    attachments: [],
+  });
+
+const newModal = (): CreateInteractionResponseBody => {
+  const modal = ModalBuilder.empty()
+    .customId(CustomId.encodeNew())
+    .title("Create New Gist")
+    .label({
+      label: "Title",
+      component: Components.shortTextInput({
+        customId: GistConstants.MODAL_FIELD_TITLE,
+        required: true,
+        maxLength: GistConstants.MAX_TITLE_CHARS,
+        placeholder: "e.g. Deploy Checklist",
+      }),
+    })
+    .label({
+      label: "Allowed Editors",
+      description: "Optional users or roles permitted to edit",
+      component: Components.mentionableSelect({
+        customId: GistConstants.MODAL_FIELD_EDITORS,
+        required: false,
+        minValues: 0,
+        maxValues: GistConstants.MAX_ALLOWED_EDITORS,
+        placeholder: "Leave empty to allow anyone",
+      }),
+    })
+    .label({
+      label: "Extension",
+      description: "Language tag for syntax highlighting",
+      component: Components.shortTextInput({
+        customId: GistConstants.MODAL_FIELD_EXT,
+        required: false,
+        maxLength: GistConstants.MAX_EXT_CHARS,
+        placeholder: "txt, ts, rs, py, md...",
+      }),
+    })
+    .label({
+      label: "Edit Deadline",
+      component: Components.stringSelect({
+        customId: GistConstants.MODAL_FIELD_DEADLINE,
+        required: false,
+        placeholder: "Unlimited",
+        options: DEADLINE_OPTIONS,
+      }),
+    })
+    .label({
+      label: "Content",
+      component: Components.paragraphTextInput({
+        customId: GistConstants.MODAL_FIELD_CONTENT,
+        required: true,
+        maxLength: GistConstants.MAX_CONTENT_CHARS,
+        placeholder: "Paste or write your gist content...",
+      }),
+    });
+
+  return InteractionResponse.modal(modal);
+};
+
+const updateModal = (params: {
+  readonly originMsgId: string;
+  readonly baseHash: string;
+  readonly title: string;
+  readonly content: string;
+  readonly defaultMessage: string;
+}): CreateInteractionResponseBody => {
+  const modalTitle = `Update ${params.title}`.slice(0, 45);
+  const modal = ModalBuilder.empty()
+    .customId(CustomId.encodeUpdateModal(params.originMsgId, params.baseHash))
+    .title(modalTitle)
+    .label({
+      label: "Content",
+      component: Components.paragraphTextInput({
+        customId: GistConstants.MODAL_FIELD_CONTENT,
+        required: true,
+        maxLength: GistConstants.MAX_CONTENT_CHARS,
+        value: params.content,
+      }),
+    })
+    .label({
+      label: "Commit Message",
+      component: Components.shortTextInput({
+        customId: GistConstants.MODAL_FIELD_MESSAGE,
+        required: false,
+        maxLength: GistConstants.MAX_COMMIT_MSG_CHARS,
+        value: params.defaultMessage,
+        placeholder: "Describe your change",
+      }),
+    });
+
+  return InteractionResponse.modal(modal);
+};
+
+const settingsModal = (originMsgId: string, head: HeadModal): CreateInteractionResponseBody => {
+  const defaultValues = Arr.map(head.allowedEditors, toSelectDefaultValue);
+  const mentionableOptions =
+    defaultValues.length > 0
+      ? {
+          customId: GistConstants.MODAL_FIELD_EDITORS,
+          required: false,
+          minValues: 0,
+          maxValues: GistConstants.MAX_ALLOWED_EDITORS,
+          defaultValues,
+        }
+      : {
+          customId: GistConstants.MODAL_FIELD_EDITORS,
+          required: false,
+          minValues: 0,
+          maxValues: GistConstants.MAX_ALLOWED_EDITORS,
+          placeholder: "Leave empty to allow anyone",
+        };
+
+  const modal = ModalBuilder.empty()
+    .customId(CustomId.encodeSettingModal(originMsgId))
+    .title("Gist Settings")
+    .label({
+      label: "Title",
+      component: Components.shortTextInput({
+        customId: GistConstants.MODAL_FIELD_TITLE,
+        required: true,
+        maxLength: GistConstants.MAX_TITLE_CHARS,
+        value: head.title,
+      }),
+    })
+    .label({
+      label: "Allowed Editors",
+      description: "Users or roles permitted to edit this gist",
+      component: Components.mentionableSelect(mentionableOptions),
+    })
+    .label({
+      label: "Extension",
+      component: Components.shortTextInput({
+        customId: GistConstants.MODAL_FIELD_EXT,
+        required: false,
+        maxLength: GistConstants.MAX_EXT_CHARS,
+        value: head.ext,
+      }),
+    })
+    .label({
+      label: "Edit Deadline",
+      component: Components.stringSelect({
+        customId: GistConstants.MODAL_FIELD_DEADLINE,
+        required: false,
+        placeholder: "Keep current deadline",
+        options: DEADLINE_OPTIONS,
+      }),
+    });
+
+  return InteractionResponse.modal(modal);
+};
+
+const draftPreviewComponents = (
+  originMsgId: string,
+  draft: PrepareDraftResult,
+): ReadonlyArray<MessageComponent> => {
+  const warningLine = draft.headMoved
+    ? `\n**Warning:** HEAD moved from \`${draft.baseHash}\` to \`${draft.headHash}\` (v${draft.headVersion}) while you were editing. Committing will report a stale conflict without overwriting newer edits.`
+    : "";
+
+  const header = [
+    `### Draft Preview — ${draft.title}`,
+    `Message: \`${draft.commitMessage}\` | Diff: \`+${draft.added} -${draft.removed}\` | Base: \`${draft.baseHash}\``,
+    `Ephemeral draft expires after ${GistConstants.EPHEMERAL_TTL_MINUTES} minutes.${warningLine}`,
+  ].join("\n");
+
+  const accent = draft.headMoved ? GistConstants.ACCENT_WARNING : GistConstants.ACCENT_PREVIEW;
+
+  return [
+    buildContainer(
+      [
+        Components.textDisplay(header),
+        Components.textDisplay(draft.renderedBody),
+        Components.smallSeparator({ divider: true }),
+        Components.actionRow([
+          Components.successButton({
+            customId: CustomId.encodeCommit(originMsgId, draft.baseHash, draft.draftHash),
+            label: "Commit",
+          }),
+          Components.secondaryButton({
+            customId: CustomId.encodeDiff(originMsgId, draft.baseHash, draft.draftHash),
+            label: "Diff",
+          }),
+          Components.primaryButton({
+            customId: CustomId.encodeEditAgain(originMsgId, draft.baseHash, draft.draftHash),
+            label: "Edit Again",
+          }),
+        ]),
+        Components.file(Components.attachmentMedia(GistConstants.DRAFT_FILENAME), {
+          spoiler: true,
+        }),
+      ],
+      accent,
+    ),
+  ];
+};
+
+const revertPreviewComponents = (
+  originMsgId: string,
+  commit: CommitInspect,
+  draftHash: string,
+): ReadonlyArray<MessageComponent> => {
+  const revertMsg = Option.fromNullishOr(commit.revertMessage).pipe(
+    Option.getOrElse(() => `Revert to v${commit.version}`),
+  );
+  const renderedBody = Option.fromNullishOr(commit.renderedBody).pipe(
+    Option.getOrElse(() => commit.formattedText),
+  );
+  const header = [
+    `### Revert Preview — ${commit.title}`,
+    `Target: **v${commit.version}** (\`${commit.hash}\`) -> new commit on HEAD **v${commit.headVersion}** (\`${commit.headHash}\`)`,
+    `Message: \`${revertMsg}\` | Expires after ${GistConstants.EPHEMERAL_TTL_MINUTES} minutes.`,
+  ].join("\n");
+
+  return [
+    buildContainer(
+      [
+        Components.textDisplay(header),
+        Components.textDisplay(renderedBody),
+        Components.smallSeparator({ divider: true }),
+        Components.actionRow([
+          Components.successButton({
+            customId: CustomId.encodeCommit(originMsgId, commit.headHash, draftHash),
+            label: "Commit",
+          }),
+          Components.secondaryButton({
+            customId: CustomId.encodeDiff(originMsgId, commit.headHash, draftHash),
+            label: "Diff",
+          }),
+        ]),
+        Components.file(Components.attachmentMedia(GistConstants.DRAFT_FILENAME), {
+          spoiler: true,
+        }),
+      ],
+      GistConstants.ACCENT_PREVIEW,
+    ),
+  ];
+};
+
+const logPageComponents = (
+  originMsgId: string,
+  log: LogPage,
+): ReadonlyArray<MessageComponent> => {
+  const selectOptions: ReadonlyArray<SelectOption> = Arr.map(log.entries, (entry) =>
+    Components.selectOption({
+      label: `v${entry.version} (${entry.hash}) — ${entry.message}`.slice(0, 100),
+      value: `${originMsgId}:${entry.version}`,
+      description: `by ${entry.authorName} (+${entry.added}/-${entry.removed})`.slice(0, 100),
+    }),
+  );
+
+  const prevDisabled = log.page <= 0;
+  const nextDisabled = log.page + 1 >= log.totalPages;
+
+  const children: Array<ContainerChildComponent> = [
+    Components.textDisplay(log.formattedText),
+    Components.smallSeparator({ divider: true }),
+  ];
+
+  if (selectOptions.length > 0) {
+    const select = Result.getOrThrow(
+      Components.stringSelectOf({
+        customId: CustomId.encodeLogSelect(),
+        placeholder: "Inspect a commit...",
+        options: selectOptions,
+      }),
+    );
+    children.push(Components.actionRow(select));
+  }
+
+  children.push(
+    Components.actionRow([
+      Components.secondaryButton({
+        customId: CustomId.encodeLogPage(Math.max(0, log.page - 1)),
+        label: "Previous",
+        disabled: prevDisabled,
+      }),
+      Components.secondaryButton({
+        customId: CustomId.encodeLogPage(log.page + 1),
+        label: "Next",
+        disabled: nextDisabled,
+      }),
+    ]),
+  );
+
+  return [buildContainer(children, GistConstants.ACCENT_INFO)];
+};
+
+const commitInspectorComponents = (
+  originMsgId: string,
+  commit: CommitInspect,
+): ReadonlyArray<MessageComponent> => [
+  buildContainer(
+    [
+      Components.textDisplay(commit.formattedText),
+      Components.smallSeparator({ divider: true }),
+      Components.actionRow([
+        Components.secondaryButton({
+          customId: CustomId.encodeLogAction(originMsgId, commit.version, "snap"),
+          label: "View Snapshot",
+        }),
+        Components.secondaryButton({
+          customId: CustomId.encodeLogAction(originMsgId, commit.version, "dprev"),
+          label: "Diff vs Prev",
+          disabled: commit.version <= 1,
+        }),
+        Components.secondaryButton({
+          customId: CustomId.encodeLogAction(originMsgId, commit.version, "dhead"),
+          label: "Diff vs HEAD",
+          disabled: commit.version === commit.headVersion,
+        }),
+        Components.primaryButton({
+          customId: CustomId.encodeLogAction(originMsgId, commit.version, "rev"),
+          label: `Revert to v${commit.version}`,
+        }),
+      ]),
+    ],
+    GistConstants.ACCENT_INFO,
+  ),
+];
+
+const ephemeralNoticeComponents = (
+  heading: string,
+  body: string,
+  accentColor: number = GistConstants.ACCENT_INFO,
+): ReadonlyArray<MessageComponent> => [
+  buildContainer(
+    [Components.textDisplay(`### ${heading}`), Components.textDisplay(body)],
+    accentColor,
+  ),
+];
+
+const rawSourceV1 = (
+  view: FormattedView,
+): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+  const safeBase = view.title.replace(/[^a-zA-Z0-9._-]+/gu, "_").slice(0, 64) || "gist";
+  const filename = `${safeBase}.${view.ext}`;
+  const embed = EmbedBuilder.empty()
+    .title(`${view.title} (v${view.version} · ${view.hash})`)
+    .description(view.rawContent.slice(0, 4096))
+    .color(GistConstants.ACCENT_INFO)
+    .footer({ text: `Raw source attached as ${filename}` })
+    .build();
+
+  return {
+    embeds: [embed],
+    files: [DiscordClient.makeUploadFile(filename, utf8Encoder.encode(view.rawContent), "text/plain")],
+  };
+};
+
+const overflowV1 = (params: {
+  readonly title: string;
+  readonly summary: string;
+  readonly filename: string;
+  readonly text: string;
+  readonly accentColor?: number;
+}): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+  const embed = EmbedBuilder.empty()
+    .title(params.title)
+    .description(params.summary)
+    .color(
+      Option.getOrElse(Option.fromUndefinedOr(params.accentColor), () => GistConstants.ACCENT_INFO),
+    )
+    .build();
+
+  return {
+    embeds: [embed],
+    files: [
+      DiscordClient.makeUploadFile(params.filename, utf8Encoder.encode(params.text), "text/plain"),
+    ],
+  };
+};
+
+const staleConflictV1 = (
+  conflict: StaleConflict,
+): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+  const summary = [
+    `HEAD moved from \`${conflict.expectedHash}\` to **v${conflict.headVersion}** (\`${conflict.headHash}\`) by **${conflict.headAuthorName}**.`,
+    "Your draft was NOT applied so newer edits were preserved.",
+    conflict.inlineOk
+      ? `Your unsaved draft is attached and shown below:\n\`\`\`${conflict.ext}\n${conflict.unsavedContent}\n\`\`\``
+      : "Your full unsaved draft is attached below as a downloadable file.",
+  ].join("\n\n");
+
+  return overflowV1({
+    title: `Stale Conflict — ${conflict.title}`,
+    summary: summary.slice(0, 4096),
+    filename: `unsaved-draft.${conflict.ext}`,
+    text: conflict.unsavedContent,
+    accentColor: GistConstants.ACCENT_ERROR,
+  });
+};
+
+const diffResponseComponents = (diff: DiffInspect): ReadonlyArray<MessageComponent> => {
+  const header = `Diff against \`${diff.baseHash}\` (\`+${diff.added} -${diff.removed}\`)${
+    diff.headMoved ? ` — HEAD is now \`${diff.headHash}\`` : ""
+  }`;
+  return ephemeralNoticeComponents(header, diff.diffText, GistConstants.ACCENT_INFO);
+};
+
+const metadataResponseComponents = (meta: MetadataInspect): ReadonlyArray<MessageComponent> =>
+  ephemeralNoticeComponents(`Metadata — ${meta.title}`, meta.formattedText, GistConstants.ACCENT_INFO);
+
+const encodeWebhookPatchV2 = (
+  components: ReadonlyArray<MessageComponent>,
+  clearAttachments: boolean = false,
+): Effect.Effect<string, Schema.SchemaError> =>
+  encodeEditWebhookJson(
+    clearAttachments
+      ? {
+          components,
+          flags: DiscordConstants.FLAG_EPHEMERAL_V2,
+          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+          attachments: [],
+        }
+      : {
+          components,
+          flags: DiscordConstants.FLAG_EPHEMERAL_V2,
+          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+        },
+  );
+
+const encodeWebhookPatchV1 = (
+  embeds: ReadonlyArray<Embed>,
+  clearAttachments: boolean = false,
+): Effect.Effect<string, Schema.SchemaError> =>
+  encodeEditWebhookJson(
+    clearAttachments
+      ? {
+          embeds,
+          flags: DiscordConstants.FLAG_EPHEMERAL,
+          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+          attachments: [],
+        }
+      : {
+          embeds,
+          flags: DiscordConstants.FLAG_EPHEMERAL,
+          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+        },
+  );
+
+const encodeFollowupV2 = (
+  components: ReadonlyArray<MessageComponent>,
+): Effect.Effect<string, Schema.SchemaError> =>
+  encodeExecuteWebhookJson({
+    components,
+    flags: DiscordConstants.FLAG_EPHEMERAL_V2,
+    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+  });
+
+const encodeFollowupV1 = (
+  embeds: ReadonlyArray<Embed>,
+): Effect.Effect<string, Schema.SchemaError> =>
+  encodeExecuteWebhookJson({
+    embeds,
+    flags: DiscordConstants.FLAG_EPHEMERAL,
+    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+  });
+
+export const GistPayloads = {
+  publicCard,
+  publicCardReplyBody,
+  encodePublicCardPatchJson,
+  newModal,
+  updateModal,
+  settingsModal,
+  draftPreviewComponents,
+  revertPreviewComponents,
+  logPageComponents,
+  commitInspectorComponents,
+  ephemeralNoticeComponents,
+  rawSourceV1,
+  overflowV1,
+  staleConflictV1,
+  diffResponseComponents,
+  metadataResponseComponents,
+  encodeWebhookPatchV2,
+  encodeWebhookPatchV1,
+  encodeFollowupV2,
+  encodeFollowupV1,
+} as const;
