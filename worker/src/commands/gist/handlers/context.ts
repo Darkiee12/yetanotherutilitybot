@@ -10,13 +10,13 @@ export type NonPingInteraction = Exclude<
 import type { Embed, Message, MessageComponent } from "effecord/model/message";
 import type { User } from "effecord/model/user";
 import type { UploadFile } from "effecord/rest";
-import { type FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { AttachmentCache } from "../../../shared/cache";
-import { DiscordConstants } from "../../../shared/constants";
-import { DiscordClient, type ExtractedAttachment } from "../../../shared/discord";
-import { Gzip } from "../../../shared/gzip";
-import { GistConstants } from "../constants";
-import { GistPayloads } from "../payloads";
+import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { AttachmentCache } from "@/shared/cache";
+import { DiscordConstants } from "@/shared/constants";
+import { DiscordClient, type ExtractedAttachment } from "@/shared/discord";
+import { Gzip } from "@/shared/gzip";
+import { GistConstants } from "@/commands/gist/constants";
+import { GistPayloads } from "@/commands/gist/payloads";
 
 export class InteractionContextError extends Data.TaggedError("InteractionContextError")<{
   readonly reason: string;
@@ -33,11 +33,11 @@ const formatErrorMessage = (err: unknown): string => {
   if (err instanceof Error) {
     return err.message;
   }
-  if (Predicate.isObject(err) && "reason" in err) {
-    return String((err as { readonly reason: unknown }).reason);
+  if (Predicate.hasProperty(err, "reason")) {
+    return String(err.reason);
   }
-  if (Predicate.isObject(err) && "message" in err) {
-    return String((err as { readonly message: unknown }).message);
+  if (Predicate.hasProperty(err, "message")) {
+    return String(err.message);
   }
   return String(err);
 };

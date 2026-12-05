@@ -10,9 +10,9 @@ import {
   type ModalSubmitInteraction,
 } from "effecord/model/interaction";
 import type { CreateApplicationCommandBody } from "effecord/rest";
-import type { FeatureDispatchContext, FeatureModule, FeatureResponse } from "../../registry";
+import type { FeatureDispatchContext, FeatureModule, FeatureResponse } from "@/registry";
 import { GistConstants } from "./constants";
-import { CustomId } from "./custom-id";
+import { CustomId, ParsedCustomId } from "./custom-id";
 import { CommitHandlers } from "./handlers/commit";
 import { HandlerContext } from "./handlers/context";
 import { CreateHandlers } from "./handlers/create";
@@ -73,8 +73,7 @@ const dispatchComponent = (
         HandlerContext.immediateEphemeralError("Invalid Action", "Unrecognized gist component ID."),
       ),
     onSome: (parsed) =>
-      Match.value(parsed).pipe(
-        Match.tagsExhaustive({
+      ParsedCustomId.$match(parsed, {
           UpdateButton: () => EditHandlers.handleUpdateButton(ctx, interaction),
           EditAgain: ({ originMsgId, baseHash, draftHash }) =>
             EditHandlers.handleEditAgainButton(ctx, interaction, originMsgId, baseHash, draftHash),
@@ -99,8 +98,7 @@ const dispatchComponent = (
             Effect.succeed(
               HandlerContext.immediateEphemeralError("Invalid Action", "Unexpected modal ID on component."),
             ),
-        }),
-      ),
+      }),
   });
 
 const dispatchModal = (
@@ -113,8 +111,7 @@ const dispatchModal = (
         HandlerContext.immediateEphemeralError("Invalid Modal", "Unrecognized gist modal ID."),
       ),
     onSome: (parsed) =>
-      Match.value(parsed).pipe(
-        Match.tagsExhaustive({
+      ParsedCustomId.$match(parsed, {
           NewModal: () => CreateHandlers.handleNewModalSubmit(ctx, interaction),
           UpdateModal: ({ originMsgId, baseHash }) =>
             EditHandlers.handleUpdateModalSubmit(ctx, interaction, originMsgId, baseHash),
@@ -156,8 +153,7 @@ const dispatchModal = (
             Effect.succeed(
               HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
             ),
-        }),
-      ),
+      }),
   });
 
 const handle = (ctx: FeatureDispatchContext): Effect.Effect<FeatureResponse> =>

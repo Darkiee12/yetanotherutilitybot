@@ -2,8 +2,8 @@ import { Array as Arr, Data, Effect, Match, Option, Record as Rec, Schema } from
 import type { GuildMember } from "effecord/model/guild";
 import type { ResolvedData } from "effecord/model/interaction";
 import type { User } from "effecord/model/user";
-import { DiscordConstants } from "../../shared/constants";
-import { DiscordClient } from "../../shared/discord";
+import { DiscordConstants } from "@/shared/constants";
+import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "./constants";
 
 export const CommitHash = Schema.String.pipe(Schema.brand("CommitHash"));
@@ -41,17 +41,15 @@ export class DeadlineExpiredError extends Data.TaggedError("DeadlineExpiredError
   readonly deadline: number;
 }> {}
 
-export interface AuthorizedEditor {
-  readonly _tag: "AuthorizedEditor";
+export class AuthorizedEditor extends Data.TaggedClass("AuthorizedEditor")<{
   readonly userId: string;
   readonly username: string;
-}
+}> {}
 
-export interface AuthorizedAdmin {
-  readonly _tag: "AuthorizedAdmin";
+export class AuthorizedAdmin extends Data.TaggedClass("AuthorizedAdmin")<{
   readonly userId: string;
   readonly username: string;
-}
+}> {}
 
 const decodeDeadlineChoice = Schema.decodeUnknownOption(DeadlineChoice);
 
@@ -121,11 +119,12 @@ const authorizeEditor = (params: {
   }
 
   if (params.allowedEditors.length === 0 || isAdmin) {
-    return Effect.succeed({
-      _tag: "AuthorizedEditor",
-      userId,
-      username: params.user.username,
-    });
+    return Effect.succeed(
+      new AuthorizedEditor({
+        userId,
+        username: params.user.username,
+      }),
+    );
   }
 
   const roleIds = extractMemberRoleIds(params.member);
@@ -145,11 +144,12 @@ const authorizeEditor = (params: {
     );
   }
 
-  return Effect.succeed({
-    _tag: "AuthorizedEditor",
-    userId,
-    username: params.user.username,
-  });
+  return Effect.succeed(
+    new AuthorizedEditor({
+      userId,
+      username: params.user.username,
+    }),
+  );
 };
 
 const authorizeAdmin = (params: {
@@ -174,32 +174,23 @@ const authorizeAdmin = (params: {
     );
   }
 
-  return Effect.succeed({
-    _tag: "AuthorizedAdmin",
-    userId,
-    username: params.user.username,
-  });
+  return Effect.succeed(
+    new AuthorizedAdmin({
+      userId,
+      username: params.user.username,
+    }),
+  );
 };
 
 const resolveMentionables = (
   selectedIds: ReadonlyArray<bigint>,
   resolvedOpt: Option.Option<ResolvedData>,
 ): ReadonlyArray<Principal> => {
-  const roleMap = Option.flatMap(resolvedOpt, (r) => Option.fromUndefinedOr(r.roles));
-  const userMap = Option.flatMap(resolvedOpt, (r) => Option.fromUndefinedOr(r.users));
-
+  const roles = Option.flatMap(resolvedOpt, (r) => Option.fromUndefinedOr(r.roles));
   return Arr.map(selectedIds, (rawId): Principal => {
-    const idStr = String(rawId);
-    const isRole = Option.exists(roleMap, (roles) =>
-      Option.isSome(Rec.get(roles as Record<string, unknown>, idStr)),
-    );
-    const isUser = Option.exists(userMap, (users) =>
-      Option.isSome(Rec.get(users as Record<string, unknown>, idStr)),
-    );
-    if (isRole && !isUser) {
-      return { kind: "role", id: idStr };
-    }
-    return { kind: "user", id: idStr };
+    const id = String(rawId);
+    const kind: PrincipalKind = Option.exists(roles, (map) => Rec.has(map, id)) ? "role" : "user";
+    return { kind, id };
   });
 };
 

@@ -1,17 +1,17 @@
-import { Effect, Match, Option, Predicate } from "effect";
+import { Effect, Option, Predicate } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
   MessageComponentInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import { type FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { DiscordConstants } from "../../../shared/constants";
-import { DiscordClient } from "../../../shared/discord";
-import { GistConstants } from "../constants";
-import { GistAuth } from "../domain";
-import { GistLock } from "../lock";
-import { GistPayloads } from "../payloads";
-import { GistCore } from "../wasm";
+import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { DiscordConstants } from "@/shared/constants";
+import { DiscordClient } from "@/shared/discord";
+import { GistConstants } from "@/commands/gist/constants";
+import { GistAuth } from "@/commands/gist/domain";
+import { GistLock, LockResponse } from "@/commands/gist/lock";
+import { GistPayloads } from "@/commands/gist/payloads";
+import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const handleSettingButton = (
@@ -35,10 +35,9 @@ const handleSettingButton = (
     });
   }).pipe(
     Effect.catch((err) => {
-      const msg =
-        Predicate.isObject(err) && "reason" in err
-          ? String((err as { readonly reason: unknown }).reason)
-          : String(err);
+      const msg = Predicate.hasProperty(err, "reason")
+        ? String(err.reason)
+        : HandlerContext.formatErrorMessage(err);
       return Effect.succeed(HandlerContext.immediateEphemeralError("Cannot Open Settings", msg));
     }),
   );
@@ -91,8 +90,7 @@ const handleSettingModalSubmit = (
           timestamp: HandlerContext.nowUnixSec(),
         });
 
-        yield* Match.value(result).pipe(
-          Match.tagsExhaustive({
+        yield* LockResponse.$match(result, {
             SettingsUpdated: ({ card }) =>
               HandlerContext.patchOriginalV2(
                 ctx,
@@ -115,8 +113,7 @@ const handleSettingModalSubmit = (
               HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
             Rejected: ({ message: reason }) =>
               HandlerContext.patchOriginalError(ctx, "Settings Rejected", reason),
-          }),
-        );
+        });
       }),
       "Settings Update Failed",
     ),

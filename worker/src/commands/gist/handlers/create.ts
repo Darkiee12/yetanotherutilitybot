@@ -4,13 +4,13 @@ import type {
   ApplicationCommandInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import { type FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { DiscordClient } from "../../../shared/discord";
-import { Gzip } from "../../../shared/gzip";
-import { GistConstants } from "../constants";
-import { GistAuth } from "../domain";
-import { GistPayloads } from "../payloads";
-import { GistCore } from "../wasm";
+import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { DiscordClient } from "@/shared/discord";
+import { Gzip } from "@/shared/gzip";
+import { GistConstants } from "@/commands/gist/constants";
+import { GistAuth } from "@/commands/gist/domain";
+import { GistPayloads } from "@/commands/gist/payloads";
+import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const handleNewCommand = (

@@ -45,6 +45,7 @@ export const ParsedCustomIdSchema = Schema.Union([
 ]);
 
 export type ParsedCustomId = typeof ParsedCustomIdSchema.Type;
+export const ParsedCustomId = Data.taggedEnum<ParsedCustomId>();
 
 const decodeCommitHash = Schema.decodeUnknownOption(CommitHash);
 const decodeDraftHash = Schema.decodeUnknownOption(DraftHash);
@@ -86,16 +87,16 @@ const parse = (raw: string): Option.Option<ParsedCustomId> => {
 
   switch (head.value) {
     case "new":
-      return parts.length === 1 ? Option.some({ _tag: "NewModal" }) : Option.none();
+      return parts.length === 1 ? Option.some(ParsedCustomId.NewModal()) : Option.none();
     case "upd": {
       if (parts.length === 1) {
-        return Option.some({ _tag: "UpdateButton" });
+        return Option.some(ParsedCustomId.UpdateButton());
       }
       if (parts.length === 3) {
         return Option.all({
           originMsgId: Option.fromUndefinedOr(parts[1]).pipe(Option.filter(isSnowflake)),
           baseHash: Option.fromUndefinedOr(parts[2]).pipe(Option.flatMap(parseHash7)),
-        }).pipe(Option.map((fields) => ({ _tag: "UpdateModal" as const, ...fields })));
+        }).pipe(Option.map((fields) => ParsedCustomId.UpdateModal(fields)));
       }
       return Option.none();
     }
@@ -105,45 +106,47 @@ const parse = (raw: string): Option.Option<ParsedCustomId> => {
       if (parts.length !== 4) {
         return Option.none();
       }
-      const tag =
-        head.value === "edr"
-          ? ("EditAgain" as const)
-          : head.value === "dif"
-            ? ("Diff" as const)
-            : ("Commit" as const);
       return Option.all({
         originMsgId: Option.fromUndefinedOr(parts[1]).pipe(Option.filter(isSnowflake)),
         baseHash: Option.fromUndefinedOr(parts[2]).pipe(Option.flatMap(parseHash7)),
         draftHash: Option.fromUndefinedOr(parts[3]).pipe(Option.flatMap(parseDraftHash7)),
-      }).pipe(Option.map((fields) => ({ _tag: tag, ...fields })));
+      }).pipe(
+        Option.map((fields): ParsedCustomId =>
+          head.value === "edr"
+            ? ParsedCustomId.EditAgain(fields)
+            : head.value === "dif"
+              ? ParsedCustomId.Diff(fields)
+              : ParsedCustomId.Commit(fields),
+        ),
+      );
     }
     case "log":
       return parts.length === 2
         ? Option.fromUndefinedOr(parts[1]).pipe(
             Option.flatMap(parseNonNegativeInt),
-            Option.map((page) => ({ _tag: "LogPage" as const, page })),
+            Option.map((page) => ParsedCustomId.LogPage({ page })),
           )
         : Option.none();
     case "logsel":
-      return parts.length === 1 ? Option.some({ _tag: "LogSelect" }) : Option.none();
+      return parts.length === 1 ? Option.some(ParsedCustomId.LogSelect()) : Option.none();
     case "logact":
       return parts.length === 4
         ? Option.all({
             originMsgId: Option.fromUndefinedOr(parts[1]).pipe(Option.filter(isSnowflake)),
             version: Option.fromUndefinedOr(parts[2]).pipe(Option.flatMap(parsePositiveVersion)),
             op: Option.fromUndefinedOr(parts[3]).pipe(Option.flatMap((v) => decodeLogOp(v))),
-          }).pipe(Option.map((fields) => ({ _tag: "LogAction" as const, ...fields })))
+          }).pipe(Option.map((fields) => ParsedCustomId.LogAction(fields)))
         : Option.none();
     case "tool":
-      return parts.length === 1 ? Option.some({ _tag: "ToolSelect" }) : Option.none();
+      return parts.length === 1 ? Option.some(ParsedCustomId.ToolSelect()) : Option.none();
     case "set":
       if (parts.length === 1) {
-        return Option.some({ _tag: "SettingButton" });
+        return Option.some(ParsedCustomId.SettingButton());
       }
       if (parts.length === 2) {
         return Option.fromUndefinedOr(parts[1]).pipe(
           Option.filter(isSnowflake),
-          Option.map((originMsgId) => ({ _tag: "SettingModal" as const, originMsgId })),
+          Option.map((originMsgId) => ParsedCustomId.SettingModal({ originMsgId })),
         );
       }
       return Option.none();

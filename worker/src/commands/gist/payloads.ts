@@ -17,8 +17,8 @@ import {
   ExecuteWebhookBody,
   type UploadFile,
 } from "effecord/rest";
-import { DiscordConstants } from "../../shared/constants";
-import { DiscordClient } from "../../shared/discord";
+import { DiscordConstants } from "@/shared/constants";
+import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "./constants";
 import { CustomId } from "./custom-id";
 import type { Principal } from "./domain";

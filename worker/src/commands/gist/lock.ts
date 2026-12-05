@@ -1,11 +1,11 @@
 import { Data, Effect, Match, Option, Schema } from "effect";
-import type { WorkerEnv } from "../../env";
-import { AttachmentCache } from "../../shared/cache";
-import { DiscordConstants } from "../../shared/constants";
-import { DiscordClient } from "../../shared/discord";
-import { Gzip } from "../../shared/gzip";
+import type { WorkerEnv } from "@/env";
+import { AttachmentCache } from "@/shared/cache";
+import { DiscordConstants } from "@/shared/constants";
+import { DiscordClient } from "@/shared/discord";
+import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "./constants";
-import { PrincipalSchema } from "./domain";
+import { GistAuth, PrincipalSchema } from "./domain";
 import { GistPayloads } from "./payloads";
 import { CardRenderSchema, CommitOutcome, GistCore, StaleConflictSchema } from "./wasm";
 
@@ -43,6 +43,7 @@ export const LockResponseSchema = Schema.Union([
   Schema.TaggedStruct("Rejected", { code: Schema.String, message: Schema.String }),
 ]);
 export type LockResponse = typeof LockResponseSchema.Type;
+export const LockResponse = Data.taggedEnum<LockResponse>();
 
 export class GistLockError extends Data.TaggedError("GistLockError")<{
   readonly reason: string;
@@ -111,11 +112,10 @@ const executeCommitLocked = (
       GistConstants.HISTORY_FILENAME,
     );
     if (Option.isNone(historyAttOpt)) {
-      return {
-        _tag: "Rejected" as const,
+      return LockResponse.Rejected({
         code: "HISTORY_MISSING",
         message: "Could not locate history.gistcord on the live gist message.",
-      };
+      });
     }
 
     const [liveHistoryGzip, draftGzip] = yield* Effect.all(
@@ -153,7 +153,7 @@ const executeCommitLocked = (
       nowUnixSec: req.timestamp,
     });
     if (Option.isSome(denial)) {
-      return { _tag: "Rejected" as const, code: denial.value.code, message: denial.value.message };
+      return LockResponse.Rejected({ code: denial.value.code, message: denial.value.message });
     }
 
     const outcome = yield* GistCore.commitDraft(liveHistoryRaw, draftRaw, {
@@ -165,7 +165,7 @@ const executeCommitLocked = (
 
     return yield* CommitOutcome.$match(outcome, {
       StaleConflict: ({ conflict }) =>
-        Effect.succeed<LockResponse>({ _tag: "StaleConflict", conflict }),
+        Effect.succeed(LockResponse.StaleConflict({ conflict })),
       Committed: ({ card, historyBytes }) =>
         Effect.gen(function* () {
           const compressed = yield* Gzip.compress(historyBytes);
@@ -179,16 +179,17 @@ const executeCommitLocked = (
             files: [DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed)],
             fetcher,
           });
-          return { _tag: "Committed" as const, card };
+          return LockResponse.Committed({ card });
         }),
     });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed<LockResponse>({
-        _tag: "Rejected",
-        code: "COMMIT_FAILED",
-        message: String(err),
-      }),
+      Effect.succeed(
+        LockResponse.Rejected({
+          code: "COMMIT_FAILED",
+          message: String(err),
+        }),
+      ),
     ),
   );
 
@@ -211,11 +212,10 @@ const executeSettingsLocked = (
       GistConstants.HISTORY_FILENAME,
     );
     if (Option.isNone(historyAttOpt)) {
-      return {
-        _tag: "Rejected" as const,
+      return LockResponse.Rejected({
         code: "HISTORY_MISSING",
         message: "Could not locate history.gistcord on the live gist message.",
-      };
+      });
     }
 
     const liveHistoryGzip = yield* AttachmentCache.fetch(
@@ -231,26 +231,16 @@ const executeSettingsLocked = (
     const head = yield* GistCore.readHeadForModal(liveHistoryRaw);
     const isAdmin = req.actorId === head.createdById || req.actorIsModerator;
     if (!isAdmin) {
-      return {
-        _tag: "Rejected" as const,
+      return LockResponse.Rejected({
         code: "FORBIDDEN",
         message: "Only the gist creator or a moderator can update settings.",
-      };
+      });
     }
 
-    const nextDeadline = Option.fromNullishOr(req.deadlineChoice).pipe(
-      Option.match({
-        onNone: () => Option.fromNullishOr(head.deadline),
-        onSome: (choice) =>
-          choice === "unlimited"
-            ? Option.none<number>()
-            : Option.fromUndefinedOr(
-                (GistConstants.DEADLINE_DURATIONS_SEC as Record<string, number>)[choice],
-              ).pipe(
-                Option.map((delta) => req.timestamp + delta),
-                Option.orElse(() => Option.fromNullishOr(head.deadline)),
-              ),
-      }),
+    const nextDeadline = GistAuth.resolveDeadlineUnix(
+      Option.fromNullishOr(req.deadlineChoice),
+      req.timestamp,
+      Option.fromNullishOr(head.deadline),
     );
 
     const updated = yield* GistCore.updateSettings(liveHistoryRaw, {
@@ -273,14 +263,15 @@ const executeSettingsLocked = (
       fetcher,
     });
 
-    return { _tag: "SettingsUpdated" as const, card: updated.card };
+    return LockResponse.SettingsUpdated({ card: updated.card });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed<LockResponse>({
-        _tag: "Rejected",
-        code: "SETTINGS_FAILED",
-        message: String(err),
-      }),
+      Effect.succeed(
+        LockResponse.Rejected({
+          code: "SETTINGS_FAILED",
+          message: String(err),
+        }),
+      ),
     ),
   );
 
@@ -313,11 +304,12 @@ export class GistLockDO {
           decodeCommitRequest(bodyText).pipe(
             Effect.flatMap((req) => executeCommitLocked(this.env, req, this.fetcher)),
             Effect.catch((err) =>
-              Effect.succeed<LockResponse>({
-                _tag: "Rejected",
-                code: "INVALID_REQUEST",
-                message: String(err),
-              }),
+              Effect.succeed(
+                LockResponse.Rejected({
+                  code: "INVALID_REQUEST",
+                  message: String(err),
+                }),
+              ),
             ),
             Effect.flatMap(encodeLockResponse),
           ),
@@ -332,11 +324,12 @@ export class GistLockDO {
           decodeSettingsRequest(bodyText).pipe(
             Effect.flatMap((req) => executeSettingsLocked(this.env, req, this.fetcher)),
             Effect.catch((err) =>
-              Effect.succeed<LockResponse>({
-                _tag: "Rejected",
-                code: "INVALID_REQUEST",
-                message: String(err),
-              }),
+              Effect.succeed(
+                LockResponse.Rejected({
+                  code: "INVALID_REQUEST",
+                  message: String(err),
+                }),
+              ),
             ),
             Effect.flatMap(encodeLockResponse),
           ),
