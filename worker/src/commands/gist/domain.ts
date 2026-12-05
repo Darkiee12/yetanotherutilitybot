@@ -1,9 +1,8 @@
 import { Array as Arr, Data, Effect, Match, Option, Record as Rec, Schema } from "effect";
 import type { GuildMember } from "effecord/model/guild";
 import type { ResolvedData } from "effecord/model/interaction";
+import type { PermissionFlag, PermissionFlags } from "effecord/model/permission";
 import type { User } from "effecord/model/user";
-import { DiscordConstants } from "@/shared/constants";
-import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "./constants";
 
 export const CommitHash = Schema.String.pipe(Schema.brand("CommitHash"));
@@ -71,16 +70,21 @@ const resolveDeadlineUnix = (
     }),
   );
 
+const hasPermission = (
+  permsOpt: Option.Option<PermissionFlags>,
+  flag: PermissionFlag,
+): boolean => Option.exists(permsOpt, (p) => p.has("Administrator") || p.has(flag));
+
+const isModerator = (memberOpt: Option.Option<GuildMember>): boolean => {
+  const memberPerms = Option.flatMap(memberOpt, (m) => Option.fromUndefinedOr(m.permissions));
+  return hasPermission(memberPerms, "ManageMessages");
+};
+
 const checkBotChannelPermissions = (
-  appPermissions: unknown,
+  appPermissions: PermissionFlags | undefined,
 ): Effect.Effect<void, PermissionDeniedError> => {
-  const bits = DiscordClient.parsePermissionBits(appPermissions);
-  const canView = DiscordClient.hasPermission(bits, DiscordConstants.PERMISSION_VIEW_CHANNEL);
-  const canReadHistory = DiscordClient.hasPermission(
-    bits,
-    DiscordConstants.PERMISSION_READ_MESSAGE_HISTORY,
-  );
-  if (!canView || !canReadHistory) {
+  const permsOpt = Option.fromUndefinedOr(appPermissions);
+  if (!hasPermission(permsOpt, "ViewChannel") || !hasPermission(permsOpt, "ReadMessageHistory")) {
     return Effect.fail(
       new PermissionDeniedError({
         reason:
@@ -106,13 +110,7 @@ const authorizeEditor = (params: {
   readonly nowUnixSec: number;
 }): Effect.Effect<AuthorizedEditor, PermissionDeniedError | DeadlineExpiredError> => {
   const userId = String(params.user.id);
-  const memberPerms = Option.flatMap(params.member, (m) =>
-    DiscordClient.parsePermissionBits(m.permissions),
-  );
-  const isAdmin =
-    userId === params.createdById ||
-    DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_MANAGE_MESSAGES) ||
-    DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_ADMINISTRATOR);
+  const isAdmin = userId === params.createdById || isModerator(params.member);
 
   if (Option.isSome(params.deadline) && params.nowUnixSec > params.deadline.value && !isAdmin) {
     return Effect.fail(new DeadlineExpiredError({ deadline: params.deadline.value }));
@@ -158,13 +156,7 @@ const authorizeAdmin = (params: {
   readonly createdById: string;
 }): Effect.Effect<AuthorizedAdmin, PermissionDeniedError> => {
   const userId = String(params.user.id);
-  const memberPerms = Option.flatMap(params.member, (m) =>
-    DiscordClient.parsePermissionBits(m.permissions),
-  );
-  const allowed =
-    userId === params.createdById ||
-    DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_MANAGE_MESSAGES) ||
-    DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_ADMINISTRATOR);
+  const allowed = userId === params.createdById || isModerator(params.member);
 
   if (!allowed) {
     return Effect.fail(
@@ -195,6 +187,7 @@ const resolveMentionables = (
 };
 
 export const GistAuth = {
+  isModerator,
   checkBotChannelPermissions,
   authorizeEditor,
   authorizeAdmin,

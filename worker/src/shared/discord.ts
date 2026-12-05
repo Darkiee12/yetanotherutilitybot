@@ -1,4 +1,4 @@
-import { Array as Arr, Data, Effect, Option, Predicate, Schema } from "effect";
+import { Array as Arr, Data, Effect, Option, Schema } from "effect";
 import {
   ComponentType,
   type ContainerChildComponent,
@@ -341,29 +341,6 @@ const createFollowupMessage = (params: {
   return fetchWithRateLimitRetry(url, init, route, params.fetcher);
 };
 
-const hasPermission = (permissionsOpt: Option.Option<bigint>, bit: bigint): boolean =>
-  Option.exists(
-    permissionsOpt,
-    (bits) => (bits & DiscordConstants.PERMISSION_ADMINISTRATOR) !== 0n || (bits & bit) === bit,
-  );
-
-const parsePermissionBits = (raw: unknown): Option.Option<bigint> => {
-  if (Predicate.isBigInt(raw)) {
-    return Option.some(raw);
-  }
-  if (Predicate.isString(raw) && raw.length > 0) {
-    try {
-      return Option.some(BigInt(raw));
-    } catch {
-      return Option.none();
-    }
-  }
-  if (Predicate.isObject(raw) && "bits" in raw && Predicate.isBigInt(raw.bits)) {
-    return Option.some(raw.bits);
-  }
-  return Option.none();
-};
-
 export const DiscordClient = {
   extractFileAttachment,
   makeUploadFile,
@@ -374,8 +351,6 @@ export const DiscordClient = {
   patchMessageMultipart,
   editOriginalResponse,
   createFollowupMessage,
-  hasPermission,
-  parsePermissionBits,
   Multipart,
 } as const;
 

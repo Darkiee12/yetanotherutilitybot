@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Effect, Option } from "effect";
+import { PermissionBitSet } from "effecord/model/permission";
 import type { WorkerEnv } from "@/env";
 import { botRegistry } from "@/index";
 import { BotRouter } from "@/router";
@@ -311,8 +312,9 @@ const makeMember = (id: string, username: string, roles: string[] = [], permissi
   permissions,
 });
 
+const VIEW_ONLY_PERMS = String(new PermissionBitSet({ bits: 0n }).add("ViewChannel").bits);
 const BOT_FULL_PERMS = String(
-  DiscordConstants.PERMISSION_VIEW_CHANNEL | DiscordConstants.PERMISSION_READ_MESSAGE_HISTORY,
+  new PermissionBitSet({ bits: 0n }).add("ViewChannel").add("ReadMessageHistory").bits,
 );
 
 describe("gistcord modular worker & DO end-to-end", () => {
@@ -388,7 +390,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       token: "tok-new-denied",
       version: 1,
       channel_id: "100",
-      app_permissions: String(DiscordConstants.PERMISSION_VIEW_CHANNEL),
+      app_permissions: VIEW_ONLY_PERMS,
       member: makeMember("1001", "alice"),
       data: {
         id: "50",
@@ -400,8 +402,8 @@ describe("gistcord modular worker & DO end-to-end", () => {
     expect(deniedRes.status).toBe(200);
     const deniedJson = (await deniedRes.json()) as { type: number; data: { flags: number } };
     expect(deniedJson.type).toBe(4);
-    expect(deniedJson.data.flags & DiscordConstants.RAW_FLAG_EPHEMERAL_V2).toBe(
-      DiscordConstants.RAW_FLAG_EPHEMERAL_V2,
+    expect(deniedJson.data.flags & Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits)).toBe(
+      Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits),
     );
 
     const modalRes = await h.dispatch({
@@ -707,7 +709,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
     expect(metaStr).toContain("2 commit(s)");
 
     const rawPatch = h.webhookPatches.find((p) => p.token === "tok-raw")!;
-    expect(rawPatch.payload.flags).toBe(DiscordConstants.RAW_FLAG_EPHEMERAL);
+    expect(rawPatch.payload.flags).toBe(Number(DiscordConstants.FLAG_EPHEMERAL.bits));
     expect(rawPatch.files.has("Release_Notes.md")).toBe(true);
 
     const settingDeniedRes = await h.dispatch({
@@ -980,7 +982,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
     });
 
     const patch = h.webhookPatches.find((p) => p.token === "tok-blm-overflow")!;
-    expect(patch.payload.flags).toBe(DiscordConstants.RAW_FLAG_EPHEMERAL);
+    expect(patch.payload.flags).toBe(Number(DiscordConstants.FLAG_EPHEMERAL.bits));
     expect(patch.files.has("blame-v1.txt")).toBe(true);
   });
 });

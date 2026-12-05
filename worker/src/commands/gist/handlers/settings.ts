@@ -5,8 +5,6 @@ import type {
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
 import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
-import { DiscordConstants } from "@/shared/constants";
-import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "@/commands/gist/constants";
 import { GistAuth } from "@/commands/gist/domain";
 import { GistLock, LockResponse } from "@/commands/gist/lock";
@@ -71,12 +69,7 @@ const handleSettingModalSubmit = (
           Option.fromUndefinedOr(interaction.data.resolved),
         );
 
-        const memberPerms = Option.flatMap(actor.member, (m) =>
-          DiscordClient.parsePermissionBits(m.permissions),
-        );
-        const actorIsModerator =
-          DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_MANAGE_MESSAGES) ||
-          DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_ADMINISTRATOR);
+        const actorIsModerator = GistAuth.isModerator(actor.member);
 
         const result = yield* GistLock.updateSettings(ctx.env, {
           channelId,

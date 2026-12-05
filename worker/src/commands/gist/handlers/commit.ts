@@ -1,10 +1,9 @@
 import { Array as Arr, Effect, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
-import { DiscordConstants } from "@/shared/constants";
 import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "@/commands/gist/constants";
-import type { DraftHash } from "@/commands/gist/domain";
+import { type DraftHash, GistAuth } from "@/commands/gist/domain";
 import { GistLock, LockResponse } from "@/commands/gist/lock";
 import { GistPayloads } from "@/commands/gist/payloads";
 import { HandlerContext } from "./context";
@@ -40,12 +39,7 @@ const handleCommitButton = (
           onNone: () => [],
           onSome: (m) => Arr.map(m.roles, (roleId) => String(roleId)),
         });
-        const memberPerms = Option.flatMap(actor.member, (m) =>
-          DiscordClient.parsePermissionBits(m.permissions),
-        );
-        const memberIsModerator =
-          DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_MANAGE_MESSAGES) ||
-          DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_ADMINISTRATOR);
+        const memberIsModerator = GistAuth.isModerator(actor.member);
 
         const result = yield* GistLock.commit(ctx.env, {
           channelId,
