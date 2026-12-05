@@ -86,3 +86,4 @@ bun --bun ./node_modules/.bin/wrangler deploy --dry-run
    bun run deploy
    ```
 4. Set `https://yaub.<your-subdomain>.workers.dev` as the **Interactions Endpoint URL** in the Discord Developer Portal.
+5. Monitor live invocations, errors, and per-request edge `cpuTime` in **Cloudflare Dashboard → Workers & Pages → `yaub` → Observability** (enabled via `observability.enabled` in `worker/wrangler.jsonc`).
