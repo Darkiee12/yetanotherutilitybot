@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import { CreateApplicationCommandBody } from "effecord/rest";
-import { botRegistry } from "../worker/src/index";
-import { DiscordConstants } from "../worker/src/shared/constants";
+import { botRegistry } from "@/index";
+import { DiscordConstants } from "@/shared/constants";
 
 const encodeCommandsJson = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Array(CreateApplicationCommandBody)),
@@ -26,8 +26,7 @@ const program = Effect.gen(function* () {
 
   const endpoint = Option.match(guildIdOpt, {
     onNone: () => `${apiBase}/applications/${creds.value.appId}/commands`,
-    onSome: (guildId) =>
-      `${apiBase}/applications/${creds.value.appId}/guilds/${guildId}/commands`,
+    onSome: (guildId) => `${apiBase}/applications/${creds.value.appId}/guilds/${guildId}/commands`,
   });
 
   const payload = yield* encodeCommandsJson(botRegistry.allCommandDefinitions);
@@ -53,9 +52,7 @@ const program = Effect.gen(function* () {
     throw new Error(`Discord API ${response.status}: ${body}`);
   }
 
-  console.log(
-    `Registered ${botRegistry.allCommandDefinitions.length} command(s) to ${endpoint}.`,
-  );
+  console.log(`Registered ${botRegistry.allCommandDefinitions.length} command(s) to ${endpoint}.`);
 });
 
 Effect.runPromise(program).catch((err) => {

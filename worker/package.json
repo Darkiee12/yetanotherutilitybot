@@ -1,15 +1,19 @@
 {
-  "name": "gistcord-worker",
+  "name": "yaub-worker",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build:wasm": "../scripts/build-wasm.sh",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint --ignore-pattern '**/pkg/**' src tests",
+    "build:wasm": "bash ../scripts/build-wasm.sh",
+    "dev": "bun --env-file=.dev.vars run register && wrangler dev",
+    "deploy": "bun --env-file=.dev.vars run register && wrangler deploy",
+    "typecheck": "effect-tsgo tsc -p tsconfig.json --noEmit",
+    "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.ts src tests",
     "test": "bun test",
-    "register": "bun run ../scripts/register-commands.ts",
-    "deploy:dry": "wrangler deploy --dry-run"
+    "register": "bun run scripts/register-commands.ts",
+    "deploy:dry": "wrangler deploy --dry-run",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
   },
   "dependencies": {
     "effecord": "github:Darkiee12/Effecord#26d9e6b769e1882ee1365fbb3b91c10541431714",
@@ -17,8 +21,12 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
+    "@effect/tsgo": "^0.76.0",
+    "@oxlint/plugins": "1.96.0",
     "@types/bun": "latest",
-    "oxlint": "1.91.0",
+    "oxfmt": "^0.81.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "typescript": "7.0.2",
     "wrangler": "^4.171.0"
   }

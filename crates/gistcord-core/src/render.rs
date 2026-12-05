@@ -14,6 +14,7 @@ use crate::domain::{DiscordId, DisplayBudget};
 use crate::dto::{CardRenderDto, ContributorDto, LogEntryDto};
 use crate::error::CoreError;
 
+#[derive(Debug)]
 pub struct Renderer;
 
 impl Renderer {
@@ -46,6 +47,9 @@ impl Renderer {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn public_card(
         metadata: &MetadataRef<'_>,
         head: &CommitHeader<'_>,
@@ -55,27 +59,23 @@ impl Renderer {
         let mut hex_buf = [0u8; COMMIT_HASH_HEX_LEN];
         let hash_str = head.hash.to_hex7_str(&mut hex_buf);
 
-        let mut header_text = String::with_capacity(256);
+        let mut header_text = String::with_capacity(320);
         let _ = writeln!(header_text, "# {} (`{}`)", metadata.title, metadata.ext);
         let _ = writeln!(
             header_text,
-            "**v{}** · `{hash_str}` · {}",
-            head.version.get(),
-            head.message
+            "Created by: <@{0}> `{1}@{0}`",
+            metadata.created_by_id.as_u64(),
+            metadata.created_by_name
         );
         let _ = writeln!(
             header_text,
-            "Created by: `{}@{}`",
-            metadata.created_by_name,
-            metadata.created_by_id.as_u64()
-        );
-        let _ = write!(
-            header_text,
-            "Last Updated by: `{}@{}` at <t:{}:F>",
-            head.author_name,
+            "Last Updated by: <@{0}> `{1}@{0}` at <t:{2}:F>",
             head.author_id.as_u64(),
+            head.author_name,
             head.timestamp
         );
+        let _ = writeln!(header_text, "Commit Message: {}", head.message);
+        let _ = write!(header_text, "**v{}** · `{hash_str}`", head.version.get());
         if let Some(deadline) = metadata.deadline {
             let _ = write!(header_text, "\nEdit Deadline: <t:{deadline}:R>");
         }
@@ -126,7 +126,8 @@ impl Renderer {
             .map(|l| l.author_name.chars().count().min(BLAME_MAX_AUTHOR_CHARS))
             .max()
             .unwrap_or(0);
-        let mut out = String::with_capacity((blame_lines.len() * (max_author + 32)).min(V2_TEXT_BUDGET * 2));
+        let mut out =
+            String::with_capacity((blame_lines.len() * (max_author + 32)).min(V2_TEXT_BUDGET * 2));
         let mut hex_buf = [0u8; COMMIT_HASH_HEX_LEN];
 
         for (idx, line) in blame_lines.iter().enumerate() {
@@ -166,7 +167,7 @@ impl Renderer {
         let start = page * size;
         let end = (start + size).min(total);
 
-        let slice = &commits[start..end];
+        let slice = commits.get(start..end).unwrap_or(&[]);
         let mut entries = Vec::with_capacity(slice.len());
         let mut formatted = String::with_capacity(slice.len() * 96 + 64);
         let _ = write!(
@@ -183,7 +184,7 @@ impl Renderer {
             let hash_str = commit.hash.to_hex7_str(&mut hex_buf);
             let _ = write!(
                 formatted,
-                "\n`v{}` · `{hash_str}` · `+{}/-{}` · {} · `{}@{}` · <t:{}:R>",
+                "\n`v{0}` · `{hash_str}` · `+{1}/-{2}` · {3} · <@{5}> `{4}@{5}` · <t:{6}:R>",
                 commit.version.get(),
                 commit.added,
                 commit.removed,
@@ -208,9 +209,7 @@ impl Renderer {
     }
 
     #[must_use]
-    pub fn aggregate_contributors(
-        commits: &[CommitHeader<'_>],
-    ) -> (Vec<ContributorDto>, usize) {
+    pub fn aggregate_contributors(commits: &[CommitHeader<'_>]) -> (Vec<ContributorDto>, usize) {
         struct Accum<'a> {
             author_id: DiscordId,
             author_name: &'a str,
@@ -227,7 +226,7 @@ impl Renderer {
                     acc.added = acc.added.saturating_add(u64::from(commit.added));
                     acc.removed = acc.removed.saturating_add(u64::from(commit.removed));
                 })
-                .or_insert(Accum {
+                .or_insert_with(|| Accum {
                     author_id: commit.author_id,
                     author_name: commit.author_name,
                     commits: 1,
@@ -275,8 +274,7 @@ impl Renderer {
         let mut hex_buf = [0u8; COMMIT_HASH_HEX_LEN];
         let hash_str = head.hash.to_hex7_str(&mut hex_buf);
 
-        let mut out = String::with_capacity(512 + top_contributors.len() * 64);
-        let _ = writeln!(out, "### Metadata: {} (`{}`)", metadata.title, metadata.ext);
+        let mut out = String::with_capacity(512 + top_contributors.len() * 80);
         let _ = writeln!(
             out,
             "**Version:** `v{}` (`{hash_str}`) · **Commits:** `{commit_count}`",
@@ -288,20 +286,20 @@ impl Renderer {
         );
         let _ = writeln!(
             out,
-            "**Created:** `{}@{}` at <t:{}:F>",
+            "**Created:** <@{1}> `{0}@{1}` at <t:{2}:F>",
             metadata.created_by_name,
             metadata.created_by_id.as_u64(),
             metadata.created_at
         );
         let _ = writeln!(
             out,
-            "**Last Updated:** `{}@{}` at <t:{}:F>",
+            "**Last Updated:** <@{1}> `{0}@{1}` at <t:{2}:F>",
             head.author_name,
             head.author_id.as_u64(),
             head.timestamp
         );
         if metadata.allowed_editors.as_slice().is_empty() {
-            let _ = writeln!(out, "**Edit Access:** Anyone in server");
+            let _ = writeln!(out, "**Edit Access:** Anyone in this chat");
         } else {
             let _ = writeln!(
                 out,
@@ -321,7 +319,7 @@ impl Renderer {
         for (idx, contributor) in top_contributors.iter().enumerate() {
             let _ = write!(
                 out,
-                "\n{}. `{}@{}` — {} commit(s), `+{}/-{}`",
+                "\n{0}. <@{2}> `{1}@{2}` — {3} commit(s), `+{4}/-{5}`",
                 idx + 1,
                 contributor.author_name,
                 contributor.author_id,

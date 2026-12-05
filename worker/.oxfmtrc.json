@@ -1,0 +1,20 @@
+{
+  "ignorePatterns": [
+    ".agent/**",
+    ".agents/**",
+    ".claude/**",
+    ".codex/**",
+    ".continue/**",
+    ".cursor/**",
+    ".gemini/**",
+    ".opencode/**",
+    ".pi/**",
+    ".roo/**",
+    ".windsurf/**",
+    ".wrangler/**",
+    "node_modules/**",
+    "dist/**",
+    "**/pkg/**",
+    "tools/oxlint/anti-slop/**"
+  ]
+}

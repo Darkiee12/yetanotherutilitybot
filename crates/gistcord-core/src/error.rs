@@ -34,7 +34,9 @@ pub enum CoreError {
     DisplayBudgetExceeded { max: usize, actual: usize },
     #[error("no changes detected compared to current HEAD")]
     NoChangesDetected,
-    #[error("stale base hash: expected {expected}, latest HEAD is v{head_version} ({actual}) by {head_author_name}@{head_author_id}")]
+    #[error(
+        "stale base hash: expected {expected}, latest HEAD is v{head_version} ({actual}) by {head_author_name}@{head_author_id}"
+    )]
     StaleBaseHash {
         expected: String,
         actual: String,
@@ -54,6 +56,10 @@ pub enum CoreError {
     InvalidSnowflake(String),
     #[error("invalid request json: {0}")]
     InvalidJson(String),
+    #[error("encrypted anchor exceeds {max} bytes (got {actual})")]
+    AnchorTooLarge { max: usize, actual: usize },
+    #[error("invalid draft header flags: {0}")]
+    InvalidDraftFlags(u8),
 }
 
 impl From<serde_json::Error> for CoreError {
@@ -63,7 +69,8 @@ impl From<serde_json::Error> for CoreError {
 }
 
 impl CoreError {
-    pub fn code(&self) -> &'static str {
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
         match self {
             Self::InvalidMagic => "invalidMagic",
             Self::UnsupportedVersion(_) => "unsupportedVersion",
@@ -88,6 +95,8 @@ impl CoreError {
             Self::EmptyHistory => "emptyHistory",
             Self::InvalidSnowflake(_) => "invalidSnowflake",
             Self::InvalidJson(_) => "invalidJson",
+            Self::AnchorTooLarge { .. } => "anchorTooLarge",
+            Self::InvalidDraftFlags(_) => "invalidDraftFlags",
         }
     }
 }

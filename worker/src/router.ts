@@ -7,7 +7,7 @@ import {
 } from "effecord/model/interaction";
 import { CreateInteractionResponseBody } from "effecord/rest";
 import type { WorkerEnv } from "./env";
-import type { FeatureModule, FeatureRegistryInstance, FeatureResponse } from "./registry";
+import { type FeatureModule, type FeatureRegistryInstance, FeatureResponse } from "./registry";
 import { DiscordConstants } from "./shared/constants";
 import { DiscordClient } from "./shared/discord";
 
@@ -49,39 +49,37 @@ const serializeFeatureResponse = (
   result: FeatureResponse,
   executionCtx: Option.Option<RouterExecutionContext>,
 ): Effect.Effect<Response, Schema.SchemaError> =>
-  Match.value(result).pipe(
-    Match.tagsExhaustive({
-      Json: ({ body }) =>
-        encodeResponseBodyJson(body).pipe(
-          Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
+  FeatureResponse.$match(result, {
+    Json: ({ body }) =>
+      encodeResponseBodyJson(body).pipe(
+        Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
+      ),
+    Multipart: ({ body, files }) => DiscordClient.multipartInteractionResponse({ body, files }),
+    Deferred: ({ ack, followup }) =>
+      encodeResponseBodyJson(ack).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            const safeFollowup = followup.pipe(
+              Effect.catch((err) => Effect.logError("Deferred interaction error", err)),
+              Effect.catchDefect((defect) =>
+                Effect.logError("Deferred interaction defect", defect),
+              ),
+            );
+
+            const task = Effect.runPromise(safeFollowup);
+            Option.match(executionCtx, {
+              onNone: () => {
+                void task;
+              },
+              onSome: (ctx) => {
+                ctx.waitUntil(task);
+              },
+            });
+          }),
         ),
-      Multipart: ({ body, files }) =>
-        DiscordClient.multipartInteractionResponse({ body, files }),
-      Deferred: ({ ack, followup }) =>
-        encodeResponseBodyJson(ack).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              const safeFollowup = followup.pipe(
-                Effect.catch((err) => Effect.logError("Deferred interaction error", err)),
-                Effect.catchDefect((defect) =>
-                  Effect.logError("Deferred interaction defect", defect),
-                ),
-              );
-              const task = Effect.runPromise(safeFollowup);
-              Option.match(executionCtx, {
-                onNone: () => {
-                  void task;
-                },
-                onSome: (ctx) => {
-                  ctx.waitUntil(task);
-                },
-              });
-            }),
-          ),
-          Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
-        ),
-    }),
-  );
+        Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
+      ),
+  });
 
 const dispatchInteraction = (
   registry: FeatureRegistryInstance,
@@ -94,8 +92,8 @@ const dispatchInteraction = (
     Match.when({ type: InteractionType.enums.Ping }, () =>
       encodeResponseBodyJson({ type: InteractionCallbackType.enums.Pong }).pipe(
         Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
-        Effect.catch(() =>
-          Effect.succeed(jsonError("Internal Server Error", DiscordConstants.STATUS_INTERNAL_ERROR)),
+        Effect.orElseSucceed(() =>
+          jsonError("Internal Server Error", DiscordConstants.STATUS_INTERNAL_ERROR),
         ),
       ),
     ),

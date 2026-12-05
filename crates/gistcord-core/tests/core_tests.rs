@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use gistcord_core::blame::BlameEngine;
 use gistcord_core::codec::{DraftArchive, DraftFile, HistoryArchive, PayloadKind};
 use gistcord_core::constants::MAX_CONTENT_CHARS;
@@ -7,8 +9,8 @@ use gistcord_core::domain::{
 };
 use gistcord_core::dto::{
     CommitDraftRequest, CommitInspectOp, CreateGistRequest, InspectCommitRequest,
-    InspectLogRequest, InspectMetadataRequest, PrepareDraftRequest, PrincipalDto,
-    PrincipalKindDto, UpdateSettingsRequest, WasmResponse,
+    InspectLogRequest, InspectMetadataRequest, PrepareDraftRequest, PrincipalDto, PrincipalKindDto,
+    UpdateSettingsRequest, WasmResponse,
 };
 use gistcord_core::error::CoreError;
 use gistcord_core::render::Renderer;
@@ -18,9 +20,14 @@ use gistcord_core::wasm::{
     prepare_draft_impl, read_draft_for_modal_impl, read_head_for_modal_impl, update_settings_impl,
 };
 use proptest::prelude::*;
-use std::borrow::Cow;
 
-fn make_initial_history(title: &str, ext: Option<&str>, content: &str) -> (WasmResponse, Vec<u8>) {
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn make_initial_history(
+    title: &str,
+    ext: Option<&str>,
+    content: &str,
+) -> TestResult<(WasmResponse, Vec<u8>)> {
     let req = CreateGistRequest {
         title: title.to_owned(),
         ext: ext.map(ToOwned::to_owned),
@@ -34,38 +41,42 @@ fn make_initial_history(title: &str, ext: Option<&str>, content: &str) -> (WasmR
             id: "100002".to_owned(),
         }],
     };
-    let json = serde_json::to_string(&req).expect("serialize create");
-    create_gist_impl(&json).expect("create gist")
+    let json = serde_json::to_string(&req)?;
+    Ok(create_gist_impl(&json)?)
 }
 
 #[test]
-fn line_ending_normalization_and_noop_rejection() {
-    let (_, history_bytes) = make_initial_history("notes", Some("rs"), "let a = 1;\r\nlet b = 2;\r");
-    let head_resp = read_head_for_modal_impl(&history_bytes).expect("read head");
-    let head_hash = match head_resp {
-        WasmResponse::HeadModal { data } => {
-            assert_eq!(data.content, "let a = 1;\nlet b = 2;\n");
-            assert_eq!(data.default_commit_message, "Update notes.rs");
-            data.head_hash
-        }
-        other => panic!("unexpected response: {other:?}"),
+fn line_ending_normalization_and_noop_rejection() -> TestResult {
+    let (_, history_bytes) =
+        make_initial_history("notes", Some("rs"), "let a = 1;\r\nlet b = 2;\r")?;
+    let head_resp = read_head_for_modal_impl(&history_bytes)?;
+    let WasmResponse::HeadModal { data } = head_resp else {
+        return Err(format!("unexpected response: {head_resp:?}").into());
     };
+    assert_eq!(data.content, "let a = 1;\nlet b = 2;\n");
+    assert_eq!(data.default_commit_message, "Update notes.rs");
 
     let noop_req = PrepareDraftRequest {
-        base_hash: head_hash,
+        base_hash: data.head_hash,
         author_id: "100001".to_owned(),
         message: Some("   ".to_owned()),
         content: "let a = 1;\r\nlet b = 2;\n".to_owned(),
+        encrypted_anchor: None,
     };
-    let err = prepare_draft_impl(&history_bytes, &serde_json::to_string(&noop_req).unwrap())
-        .expect_err("noop must fail");
+    let Err(err) = prepare_draft_impl(&history_bytes, &serde_json::to_string(&noop_req)?) else {
+        return Err("noop must fail".into());
+    };
     assert_eq!(err, CoreError::NoChangesDetected);
+    Ok(())
 }
 
 #[test]
-fn backtick_escaping_cow_fast_path_and_v2_budget_enforcement() {
+fn backtick_escaping_cow_fast_path_and_v2_budget_enforcement() -> TestResult {
     let clean = "plain text without fences";
-    assert!(matches!(Renderer::escape_codeblock_backticks(clean), Cow::Borrowed(_)));
+    assert!(matches!(
+        Renderer::escape_codeblock_backticks(clean),
+        Cow::Borrowed(_)
+    ));
 
     let raw = "before\n```\ninside\n```\nafter";
     let escaped = Renderer::escape_codeblock_backticks(raw);
@@ -92,98 +103,93 @@ fn backtick_escaping_cow_fast_path_and_v2_budget_enforcement() {
         deadline: None,
         allowed_editors: vec![],
     };
-    let err = create_gist_impl(&serde_json::to_string(&req).unwrap()).expect_err("budget exceeded");
+    let Err(err) = create_gist_impl(&serde_json::to_string(&req)?) else {
+        return Err("budget exceeded expected".into());
+    };
     assert!(matches!(err, CoreError::DisplayBudgetExceeded { .. }));
+    Ok(())
 }
 
 #[test]
-fn stale_base_hash_returns_conflict_preserving_unsaved_content() {
-    let (resp, h1) = make_initial_history("doc", Some("txt"), "line1\nline2\n");
-    let h1_hash = match resp {
-        WasmResponse::Card { card } => card.hash,
-        other => panic!("unexpected: {other:?}"),
+fn stale_base_hash_returns_conflict_preserving_unsaved_content() -> TestResult {
+    let (resp, h1) = make_initial_history("doc", Some("txt"), "line1\nline2\n")?;
+    let WasmResponse::Card { card: initial_card } = resp else {
+        return Err(format!("unexpected: {resp:?}").into());
     };
 
-    let draft_a_req = PrepareDraftRequest {
-        base_hash: h1_hash.clone(),
+    let alice_req = PrepareDraftRequest {
+        base_hash: initial_card.hash.clone(),
         author_id: "100001".to_owned(),
         message: Some("edit A".to_owned()),
         content: "line1\nline2 A\n".to_owned(),
+        encrypted_anchor: None,
     };
-    let (draft_a_resp, draft_a_bytes) =
-        prepare_draft_impl(&h1, &serde_json::to_string(&draft_a_req).unwrap()).unwrap();
-    let draft_a_hash = match draft_a_resp {
-        WasmResponse::DraftPrepared { data } => data.draft_hash,
-        other => panic!("unexpected: {other:?}"),
+    let (alice_resp, alice_bytes) = prepare_draft_impl(&h1, &serde_json::to_string(&alice_req)?)?;
+    let WasmResponse::DraftPrepared { data: alice_data } = alice_resp else {
+        return Err(format!("unexpected: {alice_resp:?}").into());
     };
 
-    let draft_b_req = PrepareDraftRequest {
-        base_hash: h1_hash,
+    let bob_req = PrepareDraftRequest {
+        base_hash: initial_card.hash,
         author_id: "100002".to_owned(),
         message: Some("edit B".to_owned()),
         content: "line1\nline2 B\n".to_owned(),
+        encrypted_anchor: None,
     };
-    let (draft_b_resp, draft_b_bytes) =
-        prepare_draft_impl(&h1, &serde_json::to_string(&draft_b_req).unwrap()).unwrap();
-    let draft_b_hash = match draft_b_resp {
-        WasmResponse::DraftPrepared { data } => data.draft_hash,
-        other => panic!("unexpected: {other:?}"),
+    let (bob_resp, bob_bytes) = prepare_draft_impl(&h1, &serde_json::to_string(&bob_req)?)?;
+    let WasmResponse::DraftPrepared { data: bob_data } = bob_resp else {
+        return Err(format!("unexpected: {bob_resp:?}").into());
     };
 
-    let commit_a_req = CommitDraftRequest {
+    let alice_commit = CommitDraftRequest {
         author_id: "100001".to_owned(),
         author_name: "alice".to_owned(),
         timestamp: 1_700_000_100,
-        expected_draft_hash: draft_a_hash,
+        expected_draft_hash: alice_data.draft_hash,
     };
     let (c_resp, h2_opt) =
-        commit_draft_impl(&h1, &draft_a_bytes, &serde_json::to_string(&commit_a_req).unwrap())
-            .unwrap();
-    let h2 = h2_opt.expect("new history bytes");
-    let v2_hash = match c_resp {
-        WasmResponse::Card { card } => {
-            assert_eq!(card.version, 2);
-            card.hash
-        }
-        other => panic!("unexpected: {other:?}"),
+        commit_draft_impl(&h1, &alice_bytes, &serde_json::to_string(&alice_commit)?)?;
+    let h2 = h2_opt.ok_or("expected new history bytes")?;
+    let WasmResponse::Card { card: v2_card } = c_resp else {
+        return Err(format!("unexpected: {c_resp:?}").into());
     };
+    assert_eq!(v2_card.version, 2);
 
-    let commit_b_req = CommitDraftRequest {
+    let bob_commit = CommitDraftRequest {
         author_id: "100002".to_owned(),
         author_name: "bob".to_owned(),
         timestamp: 1_700_000_200,
-        expected_draft_hash: draft_b_hash,
+        expected_draft_hash: bob_data.draft_hash,
     };
     let (conflict_resp, h3_opt) =
-        commit_draft_impl(&h2, &draft_b_bytes, &serde_json::to_string(&commit_b_req).unwrap())
-            .unwrap();
+        commit_draft_impl(&h2, &bob_bytes, &serde_json::to_string(&bob_commit)?)?;
     assert!(h3_opt.is_none());
-    match conflict_resp {
-        WasmResponse::StaleConflict {
-            head_version,
-            head_hash,
-            head_author_name,
-            unsaved_content,
-            unsaved_message,
-            ..
-        } => {
-            assert_eq!(head_version, 2);
-            assert_eq!(head_hash, v2_hash);
-            assert_eq!(head_author_name, "alice");
-            assert_eq!(unsaved_content, "line1\nline2 B\n");
-            assert_eq!(unsaved_message, "edit B");
-        }
-        other => panic!("expected StaleConflict, got {other:?}"),
-    }
+    let WasmResponse::StaleConflict {
+        head_version,
+        head_hash,
+        head_author_name,
+        unsaved_content,
+        unsaved_message,
+        ..
+    } = conflict_resp
+    else {
+        return Err(format!("expected StaleConflict, got {conflict_resp:?}").into());
+    };
+    assert_eq!(head_version, 2);
+    assert_eq!(head_hash, v2_card.hash);
+    assert_eq!(head_author_name, "alice");
+    assert_eq!(unsaved_content, "line1\nline2 B\n");
+    assert_eq!(unsaved_message, "edit B");
+    Ok(())
 }
 
 #[test]
-fn contributor_aggregation_tracks_latest_username_and_overflow() {
-    let (_, mut history_bytes) = make_initial_history("stats", Some("txt"), "init\n");
-    let mut history = HistoryArchive::decode(&history_bytes).unwrap();
+fn contributor_aggregation_tracks_latest_username_and_overflow() -> TestResult {
+    let (_, mut history_bytes) = make_initial_history("stats", Some("txt"), "init\n")?;
+    let mut history = HistoryArchive::decode(&history_bytes)?;
 
     for i in 1u64..=18 {
-        let content = GistContent::parse(&format!("init\nline from user {i}\n")).unwrap();
+        let content = GistContent::parse(&format!("init\nline from user {i}\n"))?;
         let name = if i == 1 {
             "user_one_old".to_owned()
         } else {
@@ -193,107 +199,98 @@ fn contributor_aggregation_tracks_latest_username_and_overflow() {
             &mut history,
             DiscordId::from_u64(200_000 + i),
             name,
-            1_700_000_000 + i as i64,
-            CommitMessage::parse_strict(&format!("commit {i}")).unwrap(),
+            1_700_000_000 + i.cast_signed(),
+            CommitMessage::parse_strict(&format!("commit {i}"))?,
             content,
-        )
-        .unwrap();
+        )?;
     }
     ReverseDelta::push_head(
         &mut history,
         DiscordId::from_u64(200_001),
         "user_one_renamed".to_owned(),
         1_700_001_000,
-        CommitMessage::parse_strict("renamed commit").unwrap(),
-        GistContent::parse("init\nline from user 1\nextra1\nextra2\nextra3\n").unwrap(),
-    )
-    .unwrap();
+        CommitMessage::parse_strict("renamed commit")?,
+        GistContent::parse("init\nline from user 1\nextra1\nextra2\nextra3\n")?,
+    )?;
 
-    history_bytes = HistoryArchive::encode(&history).unwrap();
+    history_bytes = HistoryArchive::encode(&history)?;
     let meta_req = InspectMetadataRequest { gzip_bytes: 512 };
-    let resp =
-        inspect_metadata_impl(&history_bytes, &serde_json::to_string(&meta_req).unwrap()).unwrap();
-    match resp {
-        WasmResponse::MetadataInspect { data } => {
-            assert_eq!(data.top_contributors.len(), 15);
-            assert_eq!(data.extra_contributors, 4);
-            let u1 = data
-                .top_contributors
-                .iter()
-                .find(|c| c.author_id == "200001")
-                .expect("user 1 in top contributors");
-            assert_eq!(u1.author_name, "user_one_renamed");
-            assert_eq!(u1.commits, 2);
-            assert!(data.formatted_text.contains("+4 more contributors"));
-        }
-        other => panic!("unexpected: {other:?}"),
-    }
+    let resp = inspect_metadata_impl(&history_bytes, &serde_json::to_string(&meta_req)?)?;
+    let WasmResponse::MetadataInspect { data } = resp else {
+        return Err(format!("unexpected: {resp:?}").into());
+    };
+    assert_eq!(data.top_contributors.len(), 15);
+    assert_eq!(data.extra_contributors, 4);
+    let u1 = data
+        .top_contributors
+        .iter()
+        .find(|c| c.author_id == "200001")
+        .ok_or("user 1 in top contributors")?;
+    assert_eq!(u1.author_name, "user_one_renamed");
+    assert_eq!(u1.commits, 2);
+    assert!(data.formatted_text.contains("+4 more contributors"));
+    Ok(())
 }
 
-#[test]
-fn log_commit_inspect_revert_and_settings_flow() {
-    let (resp, h1) = make_initial_history("config", Some("json"), "{\n  \"a\": 1\n}\n");
-    let h1_hash = match resp {
-        WasmResponse::Card { card } => card.hash,
-        other => panic!("unexpected: {other:?}"),
+fn prepare_and_commit_v2() -> TestResult<Vec<u8>> {
+    let (resp, h1) = make_initial_history("config", Some("json"), "{\n  \"a\": 1\n}\n")?;
+    let WasmResponse::Card { card } = resp else {
+        return Err(format!("unexpected: {resp:?}").into());
     };
 
     let d1_req = PrepareDraftRequest {
-        base_hash: h1_hash,
+        base_hash: card.hash,
         author_id: "100002".to_owned(),
         message: None,
         content: "{\n  \"a\": 2,\n  \"b\": 3\n}\n".to_owned(),
+        encrypted_anchor: None,
     };
-    let (d1_resp, d1_bytes) =
-        prepare_draft_impl(&h1, &serde_json::to_string(&d1_req).unwrap()).unwrap();
-    let d1_hash = match d1_resp {
-        WasmResponse::DraftPrepared { data } => {
-            assert_eq!(data.commit_message, "Update config.json");
-            data.draft_hash
-        }
-        other => panic!("unexpected: {other:?}"),
+    let (d1_resp, d1_bytes) = prepare_draft_impl(&h1, &serde_json::to_string(&d1_req)?)?;
+    let WasmResponse::DraftPrepared { data: d1_data } = d1_resp else {
+        return Err(format!("unexpected: {d1_resp:?}").into());
     };
+    assert_eq!(d1_data.commit_message, "Update config.json");
 
-    let modal_draft = read_draft_for_modal_impl(&d1_bytes).unwrap();
+    let modal_draft = read_draft_for_modal_impl(&d1_bytes)?;
     assert!(matches!(modal_draft, WasmResponse::DraftModal { .. }));
 
-    let diff_resp = inspect_diff_impl(&h1, &d1_bytes).unwrap();
-    match diff_resp {
-        WasmResponse::DiffInspect { data } => {
-            assert!(data.diff_text.contains("-\"a\": 1") || data.diff_text.contains("-  \"a\": 1"));
-            assert!(data.inline_ok);
-        }
-        other => panic!("unexpected: {other:?}"),
-    }
+    let diff_resp = inspect_diff_impl(&h1, &d1_bytes)?;
+    let WasmResponse::DiffInspect { data: diff_data } = diff_resp else {
+        return Err(format!("unexpected: {diff_resp:?}").into());
+    };
+    assert!(
+        diff_data.diff_text.contains("-\"a\": 1") || diff_data.diff_text.contains("-  \"a\": 1")
+    );
+    assert!(diff_data.inline_ok);
 
     let c1_req = CommitDraftRequest {
         author_id: "100002".to_owned(),
         author_name: "bob".to_owned(),
         timestamp: 1_700_000_500,
-        expected_draft_hash: d1_hash,
+        expected_draft_hash: d1_data.draft_hash,
     };
-    let (_, h2_opt) =
-        commit_draft_impl(&h1, &d1_bytes, &serde_json::to_string(&c1_req).unwrap()).unwrap();
-    let h2 = h2_opt.unwrap();
+    let (_, h2_opt) = commit_draft_impl(&h1, &d1_bytes, &serde_json::to_string(&c1_req)?)?;
+    Ok(h2_opt.ok_or("expected v2 history bytes")?)
+}
+
+#[test]
+fn log_commit_inspect_revert_and_settings_flow() -> TestResult {
+    let h2 = prepare_and_commit_v2()?;
 
     let log_resp = inspect_log_impl(
         &h2,
         &serde_json::to_string(&InspectLogRequest {
             page: 0,
             page_size: Some(10),
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    match log_resp {
-        WasmResponse::LogPage { data } => {
-            assert_eq!(data.total_commits, 2);
-            assert_eq!(data.entries.len(), 2);
-            assert_eq!(data.entries[0].version, 2);
-            assert_eq!(data.entries[1].version, 1);
-        }
-        other => panic!("unexpected: {other:?}"),
-    }
+        })?,
+    )?;
+    let WasmResponse::LogPage { data: log_data } = log_resp else {
+        return Err(format!("unexpected: {log_resp:?}").into());
+    };
+    assert_eq!(log_data.total_commits, 2);
+    assert_eq!(log_data.entries.len(), 2);
+    assert_eq!(log_data.entries.first().map(|e| e.version), Some(2));
+    assert_eq!(log_data.entries.get(1).map(|e| e.version), Some(1));
 
     let (revert_resp, revert_draft_opt) = inspect_commit_impl(
         &h2,
@@ -301,23 +298,21 @@ fn log_commit_inspect_revert_and_settings_flow() {
             version: 1,
             op: CommitInspectOp::PrepareRevert,
             author_id: Some("100001".to_owned()),
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    let revert_draft = revert_draft_opt.expect("revert draft bytes");
-    let revert_hash = match revert_resp {
-        WasmResponse::CommitInspect { data } => {
-            assert!(
-                data.revert_message
-                    .as_deref()
-                    .unwrap_or("")
-                    .starts_with("Revert to v1 (")
-            );
-            data.draft_hash.unwrap()
-        }
-        other => panic!("unexpected: {other:?}"),
+            encrypted_anchor: None,
+        })?,
+    )?;
+    let revert_draft = revert_draft_opt.ok_or("revert draft bytes")?;
+    let WasmResponse::CommitInspect { data: rev_data } = revert_resp else {
+        return Err(format!("unexpected: {revert_resp:?}").into());
     };
+    assert!(
+        rev_data
+            .revert_message
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("Revert to v1 (")
+    );
+    let revert_hash = rev_data.draft_hash.ok_or("revert draft hash")?;
 
     let c2_req = CommitDraftRequest {
         author_id: "100001".to_owned(),
@@ -326,18 +321,21 @@ fn log_commit_inspect_revert_and_settings_flow() {
         expected_draft_hash: revert_hash,
     };
     let (c2_resp, h3_opt) =
-        commit_draft_impl(&h2, &revert_draft, &serde_json::to_string(&c2_req).unwrap()).unwrap();
-    let h3 = h3_opt.unwrap();
-    match c2_resp {
-        WasmResponse::Card { card } => assert_eq!(card.version, 3),
-        other => panic!("unexpected: {other:?}"),
-    }
+        commit_draft_impl(&h2, &revert_draft, &serde_json::to_string(&c2_req)?)?;
+    let h3 = h3_opt.ok_or("expected v3 history bytes")?;
+    let WasmResponse::Card { card: v3_card } = c2_resp else {
+        return Err(format!("unexpected: {c2_resp:?}").into());
+    };
+    assert_eq!(v3_card.version, 3);
 
-    let adv = inspect_advance_view_impl(&h3).unwrap();
-    assert!(matches!(adv, WasmResponse::FormattedView { .. }));
-
-    let blm = inspect_blame_impl(&h3).unwrap();
-    assert!(matches!(blm, WasmResponse::FormattedView { .. }));
+    assert!(matches!(
+        inspect_advance_view_impl(&h3)?,
+        WasmResponse::FormattedView { .. }
+    ));
+    assert!(matches!(
+        inspect_blame_impl(&h3)?,
+        WasmResponse::FormattedView { .. }
+    ));
 
     let set_req = UpdateSettingsRequest {
         title: "renamed".to_owned(),
@@ -348,19 +346,20 @@ fn log_commit_inspect_revert_and_settings_flow() {
             id: "999999".to_owned(),
         }],
     };
-    let (set_resp, h4) =
-        update_settings_impl(&h3, &serde_json::to_string(&set_req).unwrap()).unwrap();
-    match set_resp {
-        WasmResponse::Card { card } => {
-            assert_eq!(card.title, "renamed");
-            assert_eq!(card.ext, "md");
-            assert_eq!(card.deadline, None);
-            assert_eq!(card.allowed_editors.len(), 1);
-            assert_eq!(card.allowed_editors[0].kind, PrincipalKindDto::Role);
-        }
-        other => panic!("unexpected: {other:?}"),
-    }
-    let (_, meta, _) = HistoryArchive::read_head(&h4).unwrap();
+    let (set_resp, h4) = update_settings_impl(&h3, &serde_json::to_string(&set_req)?)?;
+    let WasmResponse::Card { card: set_card } = set_resp else {
+        return Err(format!("unexpected: {set_resp:?}").into());
+    };
+    assert_eq!(set_card.title, "renamed");
+    assert_eq!(set_card.ext, "md");
+    assert_eq!(set_card.deadline, None);
+    assert_eq!(set_card.allowed_editors.len(), 1);
+    assert_eq!(
+        set_card.allowed_editors.first().map(|e| e.kind),
+        Some(PrincipalKindDto::Role)
+    );
+
+    let (_, meta, _) = HistoryArchive::read_head(&h4)?;
     assert_eq!(
         meta.allowed_editors.as_slice(),
         &[Principal {
@@ -368,20 +367,21 @@ fn log_commit_inspect_revert_and_settings_flow() {
             id: DiscordId::from_u64(999_999)
         }]
     );
+    Ok(())
 }
 
 #[test]
-fn checkpoint_boundary_reconstruction_and_blame_across_70_commits() {
+fn checkpoint_boundary_reconstruction_and_blame_across_70_commits() -> TestResult {
     let mut snapshots = Vec::new();
     let initial = "alpha\nbeta\ngamma\n".to_owned();
-    let (_, h1) = make_initial_history("checkpoint", Some("txt"), &initial);
-    let mut history = HistoryArchive::decode(&h1).unwrap();
+    let (_, h1) = make_initial_history("checkpoint", Some("txt"), &initial)?;
+    let mut history = HistoryArchive::decode(&h1)?;
     snapshots.push(initial);
 
     for v in 2u32..=70 {
         let mut lines: Vec<String> = snapshots
             .last()
-            .unwrap()
+            .ok_or("missing snapshot")?
             .lines()
             .map(ToOwned::to_owned)
             .collect();
@@ -396,39 +396,57 @@ fn checkpoint_boundary_reconstruction_and_blame_across_70_commits() {
             DiscordId::from_u64(1000 + u64::from(v)),
             format!("author_{v}"),
             1_700_000_000 + i64::from(v),
-            CommitMessage::parse_strict(&format!("commit v{v}")).unwrap(),
-            GistContent::parse(&next).unwrap(),
-        )
-        .unwrap();
+            CommitMessage::parse_strict(&format!("commit v{v}"))?,
+            GistContent::parse(&next)?,
+        )?;
         snapshots.push(next);
     }
 
-    let bytes = HistoryArchive::encode(&history).unwrap();
-    let (header, _, commits) = HistoryArchive::scan_headers(&bytes).unwrap();
+    let bytes = HistoryArchive::encode(&history)?;
+    let (header, _, commits) = HistoryArchive::scan_headers(&bytes)?;
     assert_eq!(header.commit_count, 70);
-    assert_eq!(commits[0].payload_kind, PayloadKind::Keyframe);
-    let v64 = commits.iter().find(|c| c.version.get() == 64).unwrap();
+    assert_eq!(
+        commits.first().map(|c| c.payload_kind),
+        Some(PayloadKind::Keyframe)
+    );
+    let v64 = commits
+        .iter()
+        .find(|c| c.version.get() == 64)
+        .ok_or("missing v64")?;
     assert_eq!(v64.payload_kind, PayloadKind::Keyframe);
-    let v32 = commits.iter().find(|c| c.version.get() == 32).unwrap();
+    let v32 = commits
+        .iter()
+        .find(|c| c.version.get() == 32)
+        .ok_or("missing v32")?;
     assert_eq!(v32.payload_kind, PayloadKind::Keyframe);
-    let v33 = commits.iter().find(|c| c.version.get() == 33).unwrap();
+    let v33 = commits
+        .iter()
+        .find(|c| c.version.get() == 33)
+        .ok_or("missing v33")?;
     assert_eq!(v33.payload_kind, PayloadKind::ReverseDelta);
 
     for (idx, expected) in snapshots.iter().enumerate() {
-        let version = Version::from_u32((idx + 1) as u32).unwrap();
-        let reconstructed = ReverseDelta::reconstruct_version(&commits, version).unwrap();
-        assert_eq!(&reconstructed, expected, "mismatch at version {}", version.get());
+        let version = Version::from_u32(u32::try_from(idx + 1)?)?;
+        let reconstructed = ReverseDelta::reconstruct_version(&commits, version)?;
+        assert_eq!(
+            &reconstructed,
+            expected,
+            "mismatch at version {}",
+            version.get()
+        );
     }
 
-    let blame = BlameEngine::compute(&commits).unwrap();
-    assert_eq!(blame[0].text, "alpha");
-    assert_eq!(blame[0].version.get(), 1);
+    let blame = BlameEngine::compute(&commits)?;
+    let first_blame = blame.first().ok_or("missing first blame line")?;
+    assert_eq!(first_blame.text, "alpha");
+    assert_eq!(first_blame.version.get(), 1);
     for line in &blame {
         if let Some(rest) = line.text.strip_prefix("added_in_v") {
-            let expected_v: u32 = rest.parse().unwrap();
+            let expected_v: u32 = rest.parse()?;
             assert_eq!(line.version.get(), expected_v);
         }
     }
+    Ok(())
 }
 
 proptest! {
@@ -447,8 +465,10 @@ proptest! {
         if trailing_c && !c_str.is_empty() {
             c_str.push('\n');
         }
-        let delta = ReverseDelta::encode(&c_str, &p_str).unwrap();
-        let restored = ReverseDelta::apply(&c_str, &delta).unwrap();
+        let delta = ReverseDelta::encode(&c_str, &p_str)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let restored = ReverseDelta::apply(&c_str, &delta)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(restored, p_str);
     }
 
@@ -458,15 +478,21 @@ proptest! {
         author_id in any::<u64>(),
         message in "[a-zA-Z0-9 _.-]{0,60}",
         content in "[a-zA-Z0-9 \n]{0,200}",
+        anchor in prop::option::of(prop::collection::vec(any::<u8>(), 0..256)),
     ) {
         let draft = DraftFile {
             base_hash: CommitHash::from_bytes(base_hash),
             author_id: DiscordId::from_u64(author_id),
-            message: CommitMessage::parse_strict(&message).unwrap(),
-            content: GistContent::parse(&content).unwrap(),
+            message: CommitMessage::parse_strict(&message)
+                .map_err(|e| TestCaseError::fail(e.to_string()))?,
+            content: GistContent::parse(&content)
+                .map_err(|e| TestCaseError::fail(e.to_string()))?,
+            encrypted_anchor: anchor,
         };
-        let encoded = DraftArchive::encode(&draft).unwrap();
-        let decoded = DraftArchive::decode(&encoded).unwrap();
+        let encoded = DraftArchive::encode(&draft)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let decoded = DraftArchive::decode(&encoded)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(decoded, draft);
     }
 
@@ -474,46 +500,127 @@ proptest! {
     fn prop_history_multi_commit_roundtrip_and_blame(
         edits in prop::collection::vec(prop::collection::vec("[a-z]{1,8}", 1..10), 2..40)
     ) {
-        let first = format!("{}\n", edits[0].join("\n"));
-        let (_, h1) = make_initial_history("prop", Some("txt"), &first);
-        let mut history = HistoryArchive::decode(&h1).unwrap();
+        let first_lines = edits.first().ok_or_else(|| TestCaseError::fail("empty edits"))?;
+        let first = format!("{}\n", first_lines.join("\n"));
+        let (_, h1) = make_initial_history("prop", Some("txt"), &first)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let mut history = HistoryArchive::decode(&h1)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
         let mut expected_snaps = vec![first];
 
         for (i, lines) in edits.iter().skip(1).enumerate() {
             let next = format!("{}\n", lines.join("\n"));
-            if next == *expected_snaps.last().unwrap() {
+            if expected_snaps.last().is_some_and(|last| next == *last) {
                 continue;
             }
+            let offset = i64::try_from(i).map_err(|e| TestCaseError::fail(e.to_string()))?;
             ReverseDelta::push_head(
                 &mut history,
                 DiscordId::from_u64(5000 + i as u64),
                 format!("u{i}"),
-                1_700_000_000 + i as i64,
-                CommitMessage::parse_strict(&format!("m{i}")).unwrap(),
-                GistContent::parse(&next).unwrap(),
-            ).unwrap();
+                1_700_000_000 + offset,
+                CommitMessage::parse_strict(&format!("m{i}"))
+                    .map_err(|e| TestCaseError::fail(e.to_string()))?,
+                GistContent::parse(&next)
+                    .map_err(|e| TestCaseError::fail(e.to_string()))?,
+            ).map_err(|e| TestCaseError::fail(e.to_string()))?;
             expected_snaps.push(next);
         }
 
-        let bytes = HistoryArchive::encode(&history).unwrap();
-        let decoded = HistoryArchive::decode(&bytes).unwrap();
+        let bytes = HistoryArchive::encode(&history)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let decoded = HistoryArchive::decode(&bytes)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(decoded, history);
 
-        let (_, _, headers) = HistoryArchive::scan_headers(&bytes).unwrap();
+        let (_, _, headers) = HistoryArchive::scan_headers(&bytes)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
         for (idx, snap) in expected_snaps.iter().enumerate() {
-            let v = Version::from_u32((idx + 1) as u32).unwrap();
-            let got = ReverseDelta::reconstruct_version(&headers, v).unwrap();
+            let version_num = u32::try_from(idx + 1)
+                .map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let v = Version::from_u32(version_num)
+                .map_err(|e| TestCaseError::fail(e.to_string()))?;
+            let got = ReverseDelta::reconstruct_version(&headers, v)
+                .map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert_eq!(&got, snap);
         }
 
-        let blame = BlameEngine::compute(&headers).unwrap();
-        let head_lines: Vec<&str> = expected_snaps.last().unwrap().lines().collect();
+        let blame = BlameEngine::compute(&headers)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let last_snap = expected_snaps
+            .last()
+            .ok_or_else(|| TestCaseError::fail("missing last snapshot"))?;
+        let head_lines: Vec<&str> = last_snap.lines().collect();
+        let max_ver = u32::try_from(expected_snaps.len())
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(blame.len(), head_lines.len());
         for (b, expected_line) in blame.iter().zip(head_lines.iter()) {
             prop_assert_eq!(b.text, *expected_line);
-            prop_assert!(b.version.get() >= 1 && b.version.get() <= expected_snaps.len() as u32);
-            let c = headers.iter().find(|h| h.version == b.version).unwrap();
+            prop_assert!(b.version.get() >= 1 && b.version.get() <= max_ver);
+            let c = headers
+                .iter()
+                .find(|h| h.version == b.version)
+                .ok_or_else(|| TestCaseError::fail("missing blamed commit header"))?;
             prop_assert_eq!(b.hash, c.hash);
         }
     }
+}
+
+#[test]
+fn draft_v2_anchor_roundtrip_and_bounds_validation() -> TestResult {
+    let (_, h1) = make_initial_history("anchor", Some("txt"), "v1\n")?;
+    let head_resp = read_head_for_modal_impl(&h1)?;
+    let WasmResponse::HeadModal { data: head } = head_resp else {
+        return Err("expected HeadModal".into());
+    };
+
+    let anchor_bytes = vec![0xABu8; 48];
+    let req = PrepareDraftRequest {
+        base_hash: head.head_hash,
+        author_id: "100001".to_owned(),
+        message: Some("with anchor".to_owned()),
+        content: "v2\n".to_owned(),
+        encrypted_anchor: Some(anchor_bytes.clone()),
+    };
+    let (prep_resp, draft_bytes) = prepare_draft_impl(&h1, &serde_json::to_string(&req)?)?;
+    assert!(matches!(prep_resp, WasmResponse::DraftPrepared { .. }));
+
+    let modal_resp = read_draft_for_modal_impl(&draft_bytes)?;
+    let WasmResponse::DraftModal { data: modal } = modal_resp else {
+        return Err("expected DraftModal".into());
+    };
+    assert_eq!(modal.encrypted_anchor, Some(anchor_bytes));
+
+    let truncated = draft_bytes
+        .get(..draft_bytes.len().saturating_sub(5))
+        .ok_or("slice")?;
+    assert_eq!(
+        DraftArchive::decode(truncated),
+        Err(CoreError::UnexpectedEof)
+    );
+
+    let oversized_draft = DraftFile {
+        base_hash: CommitHash::from_bytes([1, 2, 3, 4]),
+        author_id: DiscordId::from_u64(100_001),
+        message: CommitMessage::parse_strict("oversized")?,
+        content: GistContent::parse("hello")?,
+        encrypted_anchor: Some(vec![0u8; 1025]),
+    };
+    assert!(matches!(
+        DraftArchive::encode(&oversized_draft),
+        Err(CoreError::AnchorTooLarge {
+            max: 1024,
+            actual: 1025
+        })
+    ));
+
+    let mut bad_flags = draft_bytes;
+    if let Some(flag_byte) = bad_flags.get_mut(5) {
+        *flag_byte = 0b0000_0010;
+    }
+    assert_eq!(
+        DraftArchive::decode(&bad_flags),
+        Err(CoreError::InvalidDraftFlags(2))
+    );
+    Ok(())
 }

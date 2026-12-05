@@ -9,11 +9,7 @@ export { GistLockDO } from "./commands/gist/lock";
 export const botRegistry = FeatureRegistry.make([GistFeature]);
 
 export default {
-  fetch(
-    request: Request,
-    env: WorkerEnv,
-    ctx?: RouterExecutionContext,
-  ): Promise<Response> {
+  fetch(request: Request, env: WorkerEnv, ctx?: RouterExecutionContext): Promise<Response> {
     return Effect.runPromise(BotRouter.handleRequest(botRegistry, request, env, ctx));
   },
 };

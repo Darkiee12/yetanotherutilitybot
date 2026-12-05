@@ -1,17 +1,18 @@
-import { Effect, Match, Option, Predicate } from "effect";
+import { Effect, Option, Predicate } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
   MessageComponentInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { DiscordConstants } from "../../../shared/constants";
-import { DiscordClient } from "../../../shared/discord";
-import { GistConstants } from "../constants";
-import { GistAuth } from "../domain";
-import { GistLock } from "../lock";
-import { GistPayloads } from "../payloads";
-import { GistCore } from "../wasm";
+import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { AnchorToken } from "@/shared/anchor";
+import { GistConstants } from "@/commands/gist/constants";
+import { GistAuth } from "@/commands/gist/domain";
+import { GistLock, LockResponse } from "@/commands/gist/lock";
+import { GistPayloads } from "@/commands/gist/payloads";
+import { GistSurface } from "@/commands/gist/surface";
+import { GistTransport, LockTransport } from "@/commands/gist/transport";
+import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const handleSettingButton = (
@@ -19,109 +20,189 @@ const handleSettingButton = (
   interaction: MessageComponentInteraction,
 ): Effect.Effect<FeatureResponse> =>
   Effect.gen(function* () {
-    const actor = yield* HandlerContext.extractActor(interaction);
+    const surface = yield* GistSurface.resolve(interaction);
     const message = yield* HandlerContext.extractMessage(interaction);
     const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
     const head = yield* GistCore.readHeadForModal(raw);
 
-    yield* GistAuth.authorizeAdmin({
-      user: actor.user,
-      member: actor.member,
-      createdById: head.createdById,
-    });
+    yield* GistSurface.canManageSettings(surface, head.createdById);
 
-    return {
-      _tag: "Json" as const,
-      body: GistPayloads.settingsModal(String(message.id), head),
-    };
+    return FeatureResponse.Json({
+      body: GistPayloads.settingsModal(String(message.id), head, surface),
+    });
   }).pipe(
     Effect.catch((err) => {
-      const msg =
-        Predicate.isObject(err) && "reason" in err
-          ? String((err as { readonly reason: unknown }).reason)
-          : String(err);
+      const msg = Predicate.hasProperty(err, "reason")
+        ? String(err.reason)
+        : HandlerContext.formatErrorMessage(err);
+
       return Effect.succeed(HandlerContext.immediateEphemeralError("Cannot Open Settings", msg));
     }),
   );
+
+const parseSettingsModalInputs = (interaction: ModalSubmitInteraction, surface: GistSurface) => {
+  const fields = ModalFields.from(interaction);
+  const title = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_TITLE), () => "");
+
+  const ext = fields.getText(GistConstants.MODAL_FIELD_EXT).pipe(
+    Option.map((s) => s.trim()),
+    Option.filter((s) => s.length > 0),
+  );
+
+  const deadlineChoice = fields
+    .getStringSelect(GistConstants.MODAL_FIELD_DEADLINE)
+    .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
+
+  const actorId = GistSurface.userId(surface);
+
+  const allowedEditors = GistSurface.$match(surface, {
+    Guild: () => {
+      const selectedEditors = Option.getOrElse(
+        fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
+        () => [],
+      );
+
+      return GistAuth.resolveMentionables(
+        selectedEditors,
+        Option.fromUndefinedOr(interaction.data.resolved),
+      );
+    },
+    DirectMessage: () => {
+      const dmChoice = fields
+        .getStringSelect(GistConstants.MODAL_FIELD_EDITORS)
+        .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
+
+      return GistSurface.resolveDmEditors(dmChoice, actorId);
+    },
+  });
+
+  return { title, ext, deadlineChoice, allowedEditors, actorId } as const;
+};
 
 const handleSettingModalSubmit = (
   ctx: FeatureDispatchContext,
   interaction: ModalSubmitInteraction,
   originMsgId: string,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
-    HandlerContext.deferEphemeral(
-      ctx,
-      Effect.gen(function* () {
-        const actor = yield* HandlerContext.extractActor(interaction);
-        const channelId = yield* HandlerContext.extractChannelId(interaction);
+): Effect.Effect<FeatureResponse> => {
+  const transport = GistTransport.resolve(interaction, ctx.env.DISCORD_APPLICATION_ID);
 
-        const fields = ModalFields.from(interaction);
-        const title = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_TITLE), () => "");
-        const ext = fields
-          .getText(GistConstants.MODAL_FIELD_EXT)
-          .pipe(Option.map((s) => s.trim()), Option.filter((s) => s.length > 0));
-        const deadlineChoice = fields
-          .getStringSelect(GistConstants.MODAL_FIELD_DEADLINE)
-          .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
-        const selectedEditors = Option.getOrElse(
-          fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
-          () => [],
-        );
-        const allowedEditors = GistAuth.resolveMentionables(
-          selectedEditors,
-          Option.fromUndefinedOr(interaction.data.resolved),
-        );
+  return Effect.succeed(
+    GistTransport.$match(transport, {
+      BotChannel: ({ channelId }) =>
+        HandlerContext.deferEphemeral(
+          ctx,
+          Effect.gen(function* () {
+            const surface = yield* GistSurface.resolve(interaction);
+            const parsed = parseSettingsModalInputs(interaction, surface);
 
-        const memberPerms = Option.flatMap(actor.member, (m) =>
-          DiscordClient.parsePermissionBits(m.permissions),
-        );
-        const actorIsModerator =
-          DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_MANAGE_MESSAGES) ||
-          DiscordClient.hasPermission(memberPerms, DiscordConstants.PERMISSION_ADMINISTRATOR);
+            const result = yield* GistLock.updateSettings(ctx.env, {
+              transport: LockTransport.BotChannel({ channelId }),
+              originMsgId,
+              actorId: parsed.actorId,
+              actorIsModerator: GistSurface.isModerator(surface),
+              title: parsed.title,
+              ext: Option.getOrNull(parsed.ext),
+              deadlineChoice: Option.getOrNull(parsed.deadlineChoice),
+              allowedEditors: parsed.allowedEditors,
+              timestamp: HandlerContext.nowUnixSec(),
+            });
 
-        const result = yield* GistLock.updateSettings(ctx.env, {
-          channelId,
-          originMsgId,
-          actorId: String(actor.user.id),
-          actorIsModerator,
-          title,
-          ext: Option.getOrNull(ext),
-          deadlineChoice: Option.getOrNull(deadlineChoice),
-          allowedEditors,
-          timestamp: HandlerContext.nowUnixSec(),
-        });
-
-        yield* Match.value(result).pipe(
-          Match.tagsExhaustive({
-            SettingsUpdated: ({ card }) =>
-              HandlerContext.patchOriginalV2(
-                ctx,
-                GistPayloads.ephemeralNoticeComponents(
-                  "Settings Updated",
-                  `Updated settings for **${card.title}** (\`${card.ext}\`).`,
-                  GistConstants.ACCENT_PREVIEW,
+            yield* LockResponse.$match(result, {
+              SettingsUpdated: ({ card }) =>
+                HandlerContext.patchOriginalV2(
+                  ctx,
+                  GistPayloads.ephemeralNoticeComponents(
+                    "Settings Updated",
+                    `Updated settings for **${card.title}** (\`${card.ext}\`).`,
+                    GistConstants.ACCENT_PREVIEW,
+                  ),
                 ),
-              ),
-            Committed: ({ card }) =>
-              HandlerContext.patchOriginalV2(
-                ctx,
-                GistPayloads.ephemeralNoticeComponents(
-                  "Updated",
-                  `Updated **${card.title}**.`,
-                  GistConstants.ACCENT_PREVIEW,
+              Committed: ({ card }) =>
+                HandlerContext.patchOriginalV2(
+                  ctx,
+                  GistPayloads.ephemeralNoticeComponents(
+                    "Updated",
+                    `Updated **${card.title}**.`,
+                    GistConstants.ACCENT_PREVIEW,
+                  ),
                 ),
-              ),
-            StaleConflict: ({ conflict }) =>
-              HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
-            Rejected: ({ message: reason }) =>
-              HandlerContext.patchOriginalError(ctx, "Settings Rejected", reason),
+              StaleConflict: ({ conflict }) =>
+                HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
+              AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
+                HandlerContext.patchOriginalV1(
+                  ctx,
+                  GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
+                ),
+              Rejected: ({ message: reason }) =>
+                HandlerContext.patchOriginalError(ctx, "Settings Rejected", reason),
+            });
           }),
-        );
-      }),
-      "Settings Update Failed",
-    ),
+          "Settings Update Failed",
+        ),
+      WebhookAnchor: ({ applicationId, rawToken }) =>
+        HandlerContext.deferUpdateWithFollowup(
+          ctx,
+          Effect.gen(function* () {
+            const surface = yield* GistSurface.resolve(interaction);
+            const parsed = parseSettingsModalInputs(interaction, surface);
+
+            const encryptedAnchor = yield* AnchorToken.encrypt({
+              secret: ctx.env.ANCHOR_TOKEN_SECRET,
+              token: rawToken,
+              originMsgId,
+              authorId: parsed.actorId,
+            });
+
+            const result = yield* GistLock.updateSettings(ctx.env, {
+              transport: LockTransport.WebhookAnchor({
+                applicationId,
+                encryptedAnchor: Array.from(encryptedAnchor),
+              }),
+              originMsgId,
+              actorId: parsed.actorId,
+              actorIsModerator: GistSurface.isModerator(surface),
+              title: parsed.title,
+              ext: Option.getOrNull(parsed.ext),
+              deadlineChoice: Option.getOrNull(parsed.deadlineChoice),
+              allowedEditors: parsed.allowedEditors,
+              timestamp: HandlerContext.nowUnixSec(),
+            });
+
+            yield* LockResponse.$match(result, {
+              SettingsUpdated: ({ card }) =>
+                HandlerContext.sendFollowupV2(
+                  ctx,
+                  GistPayloads.ephemeralNoticeComponents(
+                    "Settings Updated",
+                    `Updated settings for **${card.title}** (\`${card.ext}\`).`,
+                    GistConstants.ACCENT_PREVIEW,
+                  ),
+                ),
+              Committed: ({ card }) =>
+                HandlerContext.sendFollowupV2(
+                  ctx,
+                  GistPayloads.ephemeralNoticeComponents(
+                    "Updated",
+                    `Updated **${card.title}**.`,
+                    GistConstants.ACCENT_PREVIEW,
+                  ),
+                ),
+              StaleConflict: ({ conflict }) =>
+                HandlerContext.sendFollowupV1(ctx, GistPayloads.staleConflictV1(conflict)),
+              AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
+                HandlerContext.sendFollowupV1(
+                  ctx,
+                  GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
+                ),
+              Rejected: ({ message: reason }) =>
+                HandlerContext.sendFollowupError(ctx, "Settings Rejected", reason),
+            });
+          }),
+          "Settings Update Failed",
+        ),
+    }),
   );
+};
 
 export const SettingsHandlers = {
   handleSettingButton,

@@ -1,7 +1,10 @@
 pub const MAGIC_HISTORY: [u8; 4] = *b"GCRD";
 pub const MAGIC_DRAFT: [u8; 4] = *b"GDRF";
 pub const FORMAT_VERSION: u8 = 1;
+pub const DRAFT_FORMAT_VERSION: u8 = 2;
 pub const HEADER_FLAGS_DEFAULT: u8 = 0;
+pub const DRAFT_FLAG_HAS_ANCHOR: u8 = 1 << 0;
+pub const MAX_ENCRYPTED_ANCHOR_BYTES: usize = 1024;
 
 pub const PRINCIPAL_KIND_USER: u8 = 0;
 pub const PRINCIPAL_KIND_ROLE: u8 = 1;

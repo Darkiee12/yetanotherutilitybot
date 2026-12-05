@@ -4,62 +4,79 @@ import type {
   ApplicationCommandInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { DiscordClient } from "../../../shared/discord";
-import { Gzip } from "../../../shared/gzip";
-import { GistConstants } from "../constants";
-import { GistAuth } from "../domain";
-import { GistPayloads } from "../payloads";
-import { GistCore } from "../wasm";
+import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { DiscordClient } from "@/shared/discord";
+import { Gzip } from "@/shared/gzip";
+import { GistConstants } from "@/commands/gist/constants";
+import { GistAuth } from "@/commands/gist/domain";
+import { GistPayloads } from "@/commands/gist/payloads";
+import { GistSurface } from "@/commands/gist/surface";
+import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const handleNewCommand = (
   interaction: ApplicationCommandInteraction,
 ): Effect.Effect<FeatureResponse> =>
-  GistAuth.checkBotChannelPermissions(interaction.appPermissions).pipe(
+  GistSurface.resolve(interaction).pipe(
+    Effect.tap((surface) => GistSurface.assertCanCreatePublic(surface)),
     Effect.match({
       onFailure: (err) =>
-        HandlerContext.immediateEphemeralError("Missing Bot Permissions", err.reason),
-      onSuccess: () => ({
-        _tag: "Json" as const,
-        body: GistPayloads.newModal(),
-      }),
+        HandlerContext.immediateEphemeralError(
+          "Cannot Create Gist",
+          HandlerContext.formatErrorMessage(err),
+        ),
+      onSuccess: (surface) =>
+        FeatureResponse.Json({
+          body: GistPayloads.newModal(surface),
+        }),
     }),
   );
 
 const handleNewModalSubmit = (
-  ctx: FeatureDispatchContext,
+  _ctx: FeatureDispatchContext,
   interaction: ModalSubmitInteraction,
 ): Effect.Effect<FeatureResponse> =>
   Effect.gen(function* () {
-    const permCheck = yield* GistAuth.checkBotChannelPermissions(interaction.appPermissions).pipe(
-      Effect.option,
-    );
-    if (Option.isNone(permCheck)) {
-      return HandlerContext.immediateEphemeralError(
-        "Missing Bot Permissions",
-        "Bot requires both VIEW_CHANNEL and READ_MESSAGE_HISTORY permissions in this channel.",
-      );
-    }
+    const surface = yield* GistSurface.resolve(interaction);
+    yield* GistSurface.assertCanCreatePublic(surface);
 
-    const actor = yield* HandlerContext.extractActor(interaction);
     const fields = ModalFields.from(interaction);
     const title = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_TITLE), () => "");
-    const ext = fields
-      .getText(GistConstants.MODAL_FIELD_EXT)
-      .pipe(Option.map((s) => s.trim()), Option.filter((s) => s.length > 0));
+
+    const ext = fields.getText(GistConstants.MODAL_FIELD_EXT).pipe(
+      Option.map((s) => s.trim()),
+      Option.filter((s) => s.length > 0),
+    );
+
     const content = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_CONTENT), () => "");
+
     const deadlineChoice = fields
       .getStringSelect(GistConstants.MODAL_FIELD_DEADLINE)
       .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
-    const selectedEditors = Option.getOrElse(
-      fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
-      () => [],
-    );
-    const allowedEditors = GistAuth.resolveMentionables(
-      selectedEditors,
-      Option.fromUndefinedOr(interaction.data.resolved),
-    );
+
+    const creatorId = GistSurface.userId(surface);
+
+    const allowedEditors = GistSurface.$match(surface, {
+      Guild: () => {
+        const selectedEditors = Option.getOrElse(
+          fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
+          () => [],
+        );
+
+        return GistAuth.resolveMentionables(
+          selectedEditors,
+          Option.fromUndefinedOr(interaction.data.resolved),
+        );
+      },
+      DirectMessage: () => {
+        const dmChoice = fields
+          .getStringSelect(GistConstants.MODAL_FIELD_EDITORS)
+          .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
+
+        return GistSurface.resolveDmEditors(dmChoice, creatorId);
+      },
+    });
+
     const now = HandlerContext.nowUnixSec();
     const deadline = GistAuth.resolveDeadlineUnix(deadlineChoice, now, Option.none());
 
@@ -67,8 +84,8 @@ const handleNewModalSubmit = (
       title,
       ext,
       content,
-      authorId: String(actor.user.id),
-      authorName: actor.user.username,
+      authorId: creatorId,
+      authorName: GistSurface.username(surface),
       timestamp: now,
       deadline,
       allowedEditors,
@@ -77,15 +94,17 @@ const handleNewModalSubmit = (
     const compressed = yield* Gzip.compress(created.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    return {
-      _tag: "Multipart" as const,
+    return FeatureResponse.Multipart({
       body: GistPayloads.publicCardReplyBody(created.card),
       files: [upload],
-    };
+    });
   }).pipe(
     Effect.catch((err) =>
       Effect.succeed(
-        HandlerContext.immediateEphemeralError("Could Not Create Gist", String(err)),
+        HandlerContext.immediateEphemeralError(
+          "Could Not Create Gist",
+          HandlerContext.formatErrorMessage(err),
+        ),
       ),
     ),
   );

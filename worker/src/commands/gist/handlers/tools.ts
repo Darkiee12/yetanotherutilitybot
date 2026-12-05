@@ -1,11 +1,11 @@
 import { Effect, Match, Option, Schema } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import { ComponentType } from "effecord/model/message";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { GistConstants } from "../constants";
-import { ToolAction } from "../domain";
-import { GistPayloads } from "../payloads";
-import { GistCore } from "../wasm";
+import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { GistConstants } from "@/commands/gist/constants";
+import { ToolAction } from "@/commands/gist/domain";
+import { GistPayloads } from "@/commands/gist/payloads";
+import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const decodeToolAction = Schema.decodeUnknownOption(ToolAction);
@@ -31,10 +31,12 @@ const handleToolSelect = (
             "Invalid Tool",
             "Unknown tool option selected.",
           );
+
           return;
         }
 
         const message = yield* HandlerContext.extractMessage(interaction);
+
         const { raw, gzipBytes } = yield* HandlerContext.loadHistoryFromMessage(
           message,
           ctx.fetcher,
@@ -44,12 +46,13 @@ const handleToolSelect = (
           Match.when("adv", () =>
             Effect.gen(function* () {
               const view = yield* GistCore.inspectAdvanceView(raw);
+
               if (view.inlineOk) {
                 yield* HandlerContext.patchOriginalV2(
                   ctx,
                   GistPayloads.ephemeralNoticeComponents(
                     `Advance View — ${view.title} (v${view.version})`,
-                    view.formattedText,
+                    GistPayloads.wrapCodeblock("txt", view.formattedText),
                   ),
                 );
               } else {
@@ -68,12 +71,13 @@ const handleToolSelect = (
           Match.when("blm", () =>
             Effect.gen(function* () {
               const view = yield* GistCore.inspectBlame(raw);
+
               if (view.inlineOk) {
                 yield* HandlerContext.patchOriginalV2(
                   ctx,
                   GistPayloads.ephemeralNoticeComponents(
                     `Blame — ${view.title} (v${view.version})`,
-                    view.formattedText,
+                    GistPayloads.wrapCodeblock("txt", view.formattedText),
                   ),
                 );
               } else {

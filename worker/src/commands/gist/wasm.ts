@@ -32,48 +32,51 @@ export const CardRenderSchema = Schema.Struct({
   bodyText: Schema.String,
   title: Schema.String,
   ext: Schema.String,
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
   createdById: Schema.String,
   createdByName: Schema.String,
-  createdAt: Schema.Number,
+  createdAt: Schema.Finite,
   updatedById: Schema.String,
   updatedByName: Schema.String,
-  updatedAt: Schema.Number,
+  updatedAt: Schema.Finite,
   commitMessage: Schema.String,
-  deadline: Schema.NullOr(Schema.Number),
+  deadline: Schema.NullOr(Schema.Finite),
   allowedEditors: Schema.Array(PrincipalSchema),
-  commitCount: Schema.Number,
+  commitCount: Schema.Finite,
 });
+
 export type CardRender = typeof CardRenderSchema.Type;
 
 export const HeadModalSchema = Schema.Struct({
   title: Schema.String,
   ext: Schema.String,
-  version: Schema.Number,
+  version: Schema.Finite,
   headHash: Schema.String,
   content: Schema.String,
   createdById: Schema.String,
   createdByName: Schema.String,
-  deadline: Schema.NullOr(Schema.Number),
+  deadline: Schema.NullOr(Schema.Finite),
   allowedEditors: Schema.Array(PrincipalSchema),
   defaultCommitMessage: Schema.String,
 });
+
 export type HeadModal = typeof HeadModalSchema.Type;
 
 export const PrepareDraftSchema = Schema.Struct({
   draftHash: Schema.String,
   baseHash: Schema.String,
   headHash: Schema.String,
-  headVersion: Schema.Number,
+  headVersion: Schema.Finite,
   headMoved: Schema.Boolean,
   renderedBody: Schema.String,
   commitMessage: Schema.String,
   title: Schema.String,
   ext: Schema.String,
-  added: Schema.Number,
-  removed: Schema.Number,
+  added: Schema.Finite,
+  removed: Schema.Finite,
 });
+
 export type PrepareDraftResult = typeof PrepareDraftSchema.Type;
 
 export const DraftModalSchema = Schema.Struct({
@@ -82,115 +85,123 @@ export const DraftModalSchema = Schema.Struct({
   authorId: Schema.String,
   message: Schema.String,
   content: Schema.String,
+  encryptedAnchor: Schema.optionalKey(Schema.Array(Schema.Finite)),
 });
+
 export type DraftModal = typeof DraftModalSchema.Type;
 
 export const DiffInspectSchema = Schema.Struct({
   diffText: Schema.String,
-  charCount: Schema.Number,
+  charCount: Schema.Finite,
   inlineOk: Schema.Boolean,
   title: Schema.String,
   ext: Schema.String,
   baseHash: Schema.String,
   headHash: Schema.String,
   headMoved: Schema.Boolean,
-  added: Schema.Number,
-  removed: Schema.Number,
+  added: Schema.Finite,
+  removed: Schema.Finite,
 });
+
 export type DiffInspect = typeof DiffInspectSchema.Type;
 
 export const FormattedViewSchema = Schema.Struct({
   formattedText: Schema.String,
   rawContent: Schema.String,
-  charCount: Schema.Number,
+  charCount: Schema.Finite,
   inlineOk: Schema.Boolean,
   title: Schema.String,
   ext: Schema.String,
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
 });
+
 export type FormattedView = typeof FormattedViewSchema.Type;
 
 export const LogEntrySchema = Schema.Struct({
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
   authorId: Schema.String,
   authorName: Schema.String,
-  timestamp: Schema.Number,
-  added: Schema.Number,
-  removed: Schema.Number,
+  timestamp: Schema.Finite,
+  added: Schema.Finite,
+  removed: Schema.Finite,
   message: Schema.String,
 });
+
 export type LogEntry = typeof LogEntrySchema.Type;
 
 export const LogPageSchema = Schema.Struct({
-  page: Schema.Number,
-  totalPages: Schema.Number,
-  totalCommits: Schema.Number,
+  page: Schema.Finite,
+  totalPages: Schema.Finite,
+  totalCommits: Schema.Finite,
   title: Schema.String,
   ext: Schema.String,
   formattedText: Schema.String,
   entries: Schema.Array(LogEntrySchema),
 });
+
 export type LogPage = typeof LogPageSchema.Type;
 
 export const CommitInspectSchema = Schema.Struct({
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
   authorId: Schema.String,
   authorName: Schema.String,
-  timestamp: Schema.Number,
-  added: Schema.Number,
-  removed: Schema.Number,
+  timestamp: Schema.Finite,
+  added: Schema.Finite,
+  removed: Schema.Finite,
   message: Schema.String,
   title: Schema.String,
   ext: Schema.String,
-  headVersion: Schema.Number,
+  headVersion: Schema.Finite,
   headHash: Schema.String,
   formattedText: Schema.String,
-  charCount: Schema.Number,
+  charCount: Schema.Finite,
   inlineOk: Schema.Boolean,
   draftHash: Schema.NullOr(Schema.String),
   revertMessage: Schema.NullOr(Schema.String),
   renderedBody: Schema.NullOr(Schema.String),
 });
+
 export type CommitInspect = typeof CommitInspectSchema.Type;
 
 export const ContributorSchema = Schema.Struct({
   authorId: Schema.String,
   authorName: Schema.String,
-  commits: Schema.Number,
-  added: Schema.Number,
-  removed: Schema.Number,
+  commits: Schema.Finite,
+  added: Schema.Finite,
+  removed: Schema.Finite,
 });
 
 export const MetadataInspectSchema = Schema.Struct({
   title: Schema.String,
   ext: Schema.String,
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
-  commitCount: Schema.Number,
-  rawBytes: Schema.Number,
-  gzipBytes: Schema.Number,
+  commitCount: Schema.Finite,
+  rawBytes: Schema.Finite,
+  gzipBytes: Schema.Finite,
   createdById: Schema.String,
   createdByName: Schema.String,
-  createdAt: Schema.Number,
+  createdAt: Schema.Finite,
   updatedById: Schema.String,
   updatedByName: Schema.String,
-  updatedAt: Schema.Number,
-  deadline: Schema.NullOr(Schema.Number),
+  updatedAt: Schema.Finite,
+  deadline: Schema.NullOr(Schema.Finite),
   allowedEditors: Schema.Array(PrincipalSchema),
   topContributors: Schema.Array(ContributorSchema),
-  extraContributors: Schema.Number,
+  extraContributors: Schema.Finite,
   formattedText: Schema.String,
 });
+
 export type MetadataInspect = typeof MetadataInspectSchema.Type;
 
 export const StaleConflictSchema = Schema.Struct({
   kind: Schema.Literal("staleConflict"),
   expectedHash: Schema.String,
   headHash: Schema.String,
-  headVersion: Schema.Number,
+  headVersion: Schema.Finite,
   headAuthorId: Schema.String,
   headAuthorName: Schema.String,
   unsavedContent: Schema.String,
@@ -199,6 +210,7 @@ export const StaleConflictSchema = Schema.Struct({
   title: Schema.String,
   ext: Schema.String,
 });
+
 export type StaleConflict = typeof StaleConflictSchema.Type;
 
 const WasmEnvelopeSchema = Schema.Union([
@@ -242,44 +254,56 @@ const ensureInitialized = (): void => {
 
 const unpackEnvelope = (
   raw: Uint8Array,
-): Effect.Effect<{ readonly envelope: WasmEnvelope; readonly binary: Uint8Array }, WasmDecodeError> =>
+): Effect.Effect<
+  { readonly envelope: WasmEnvelope; readonly binary: Uint8Array },
+  WasmDecodeError
+> =>
   Effect.gen(function* () {
     if (raw.byteLength < 4) {
       return yield* new WasmDecodeError({ reason: "Truncated WASM response frame" });
     }
+
     const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
     const jsonLen = view.getUint32(0, true);
+
     if (4 + jsonLen > raw.byteLength) {
       return yield* new WasmDecodeError({ reason: "Invalid WASM JSON frame length" });
     }
+
     const jsonStr = utf8Decoder.decode(raw.subarray(4, 4 + jsonLen));
     const binary = raw.subarray(4 + jsonLen);
+
     const envelope = yield* decodeEnvelopeJson(jsonStr).pipe(
       Effect.mapError((cause) => new WasmDecodeError({ reason: "Schema decode failed", cause })),
     );
+
     return { envelope, binary };
   });
 
 const invoke = (
   call: () => Uint8Array,
-): Effect.Effect<{ readonly envelope: WasmEnvelope; readonly binary: Uint8Array }, WasmCoreError | WasmDecodeError> =>
+): Effect.Effect<
+  { readonly envelope: WasmEnvelope; readonly binary: Uint8Array },
+  WasmCoreError | WasmDecodeError
+> =>
   Effect.try({
     try: () => {
       ensureInitialized();
+
       return call();
     },
     catch: (cause) => new WasmDecodeError({ reason: "WASM invocation failed", cause }),
   }).pipe(
     Effect.flatMap(unpackEnvelope),
-    Effect.flatMap((unpacked) =>
-      unpacked.envelope.kind === "error"
-        ? Effect.fail(
-            new WasmCoreError({
+    Effect.filterOrFail(
+      (unpacked) => unpacked.envelope.kind !== "error",
+      (unpacked) =>
+        unpacked.envelope.kind === "error"
+          ? new WasmCoreError({
               code: unpacked.envelope.code,
               message: unpacked.envelope.message,
-            }),
-          )
-        : Effect.succeed(unpacked),
+            })
+          : new WasmDecodeError({ reason: "Unexpected WASM envelope error state" }),
     ),
   );
 
@@ -292,7 +316,10 @@ const createGist = (req: {
   readonly timestamp: number;
   readonly deadline: Option.Option<number>;
   readonly allowedEditors: ReadonlyArray<{ readonly kind: "user" | "role"; readonly id: string }>;
-}): Effect.Effect<{ readonly card: CardRender; readonly historyBytes: Uint8Array }, WasmCoreError | WasmDecodeError> =>
+}): Effect.Effect<
+  { readonly card: CardRender; readonly historyBytes: Uint8Array },
+  WasmCoreError | WasmDecodeError
+> =>
   invoke(() =>
     create_gist(
       JSON.stringify({
@@ -332,6 +359,7 @@ const prepareDraft = (
     readonly authorId: string;
     readonly message: Option.Option<string>;
     readonly content: string;
+    readonly encryptedAnchor?: Option.Option<Uint8Array>;
   },
 ): Effect.Effect<
   { readonly data: PrepareDraftResult; readonly draftBytes: Uint8Array },
@@ -345,6 +373,10 @@ const prepareDraft = (
         authorId: req.authorId,
         message: Option.getOrNull(req.message),
         content: req.content,
+        encryptedAnchor: Option.match(Option.flatten(Option.fromUndefinedOr(req.encryptedAnchor)), {
+          onNone: () => null,
+          onSome: (bytes) => Array.from(bytes),
+        }),
       }),
     ),
   ).pipe(
@@ -366,9 +398,17 @@ const readDraftForModal = (
     ),
   );
 
-export type CommitOutcome =
-  | { readonly _tag: "Committed"; readonly card: CardRender; readonly historyBytes: Uint8Array }
-  | { readonly _tag: "StaleConflict"; readonly conflict: StaleConflict };
+export type CommitOutcome = Data.TaggedEnum<{
+  readonly Committed: {
+    readonly card: CardRender;
+    readonly historyBytes: Uint8Array;
+  };
+  readonly StaleConflict: {
+    readonly conflict: StaleConflict;
+  };
+}>;
+
+export const CommitOutcome = Data.taggedEnum<CommitOutcome>();
 
 const commitDraft = (
   historyBytes: Uint8Array,
@@ -381,20 +421,24 @@ const commitDraft = (
   },
 ): Effect.Effect<CommitOutcome, WasmCoreError | WasmDecodeError> =>
   invoke(() => commit_draft(historyBytes, draftBytes, JSON.stringify(req))).pipe(
-    Effect.flatMap(({ envelope, binary }) => {
+    Effect.flatMap(({ envelope, binary }): Effect.Effect<CommitOutcome, WasmDecodeError> => {
       if (envelope.kind === "card") {
-        return Effect.succeed<CommitOutcome>({
-          _tag: "Committed",
-          card: envelope.card,
-          historyBytes: binary,
-        });
+        return Effect.succeed(
+          CommitOutcome.Committed({
+            card: envelope.card,
+            historyBytes: binary,
+          }),
+        );
       }
+
       if (envelope.kind === "staleConflict") {
-        return Effect.succeed<CommitOutcome>({
-          _tag: "StaleConflict",
-          conflict: envelope,
-        });
+        return Effect.succeed(
+          CommitOutcome.StaleConflict({
+            conflict: envelope,
+          }),
+        );
       }
+
       return Effect.fail(new WasmDecodeError({ reason: `Unexpected kind: ${envelope.kind}` }));
     }),
   );
@@ -407,7 +451,10 @@ const updateSettings = (
     readonly deadline: Option.Option<number>;
     readonly allowedEditors: ReadonlyArray<{ readonly kind: "user" | "role"; readonly id: string }>;
   },
-): Effect.Effect<{ readonly card: CardRender; readonly historyBytes: Uint8Array }, WasmCoreError | WasmDecodeError> =>
+): Effect.Effect<
+  { readonly card: CardRender; readonly historyBytes: Uint8Array },
+  WasmCoreError | WasmDecodeError
+> =>
   invoke(() =>
     update_settings(
       historyBytes,
@@ -468,6 +515,7 @@ const inspectCommit = (
     readonly version: number;
     readonly op: "summary" | "snapshot" | "diffPrev" | "diffHead" | "prepareRevert";
     readonly authorId: Option.Option<string>;
+    readonly encryptedAnchor?: Option.Option<Uint8Array>;
   },
 ): Effect.Effect<
   { readonly data: CommitInspect; readonly draftBytes: Option.Option<Uint8Array> },
@@ -480,6 +528,10 @@ const inspectCommit = (
         version: req.version,
         op: req.op,
         authorId: Option.getOrNull(req.authorId),
+        encryptedAnchor: Option.match(Option.flatten(Option.fromUndefinedOr(req.encryptedAnchor)), {
+          onNone: () => null,
+          onSome: (bytes) => Array.from(bytes),
+        }),
       }),
     ),
   ).pipe(

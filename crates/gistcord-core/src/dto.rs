@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrincipalKindDto {
@@ -71,6 +70,8 @@ pub struct PrepareDraftRequest {
     pub author_id: String,
     pub message: Option<String>,
     pub content: String,
+    #[serde(default)]
+    pub encrypted_anchor: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,6 +98,8 @@ pub struct DraftModalData {
     pub author_id: String,
     pub message: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_anchor: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,6 +196,8 @@ pub struct InspectCommitRequest {
     pub version: u32,
     pub op: CommitInspectOp,
     pub author_id: Option<String>,
+    #[serde(default)]
+    pub encrypted_anchor: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -258,7 +263,11 @@ pub struct MetadataInspectData {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum WasmResponse {
     Card {
         card: CardRenderDto,

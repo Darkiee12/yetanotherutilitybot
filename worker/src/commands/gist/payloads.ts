@@ -1,4 +1,5 @@
-import { Array as Arr, Effect, Match, Option, Result, Schema } from "effect";
+import type { Effect } from "effect";
+import { Array as Arr, Match, Option, Result, Schema } from "effect";
 import { Components, EmbedBuilder, ModalBuilder } from "effecord/builders";
 import { InteractionResponse } from "effecord/interactions";
 import {
@@ -8,8 +9,8 @@ import {
   type SelectDefaultValue,
   type SelectOption,
 } from "effecord/model/message";
-import type { RoleId } from "effecord/model/role";
-import type { UserId } from "effecord/model/user";
+import { RoleId } from "effecord/model/role";
+import { UserId } from "effecord/model/user";
 import {
   type CreateInteractionResponseBody,
   EditMessageBody,
@@ -17,11 +18,12 @@ import {
   ExecuteWebhookBody,
   type UploadFile,
 } from "effecord/rest";
-import { DiscordConstants } from "../../shared/constants";
-import { DiscordClient } from "../../shared/discord";
+import { DiscordConstants } from "@/shared/constants";
+import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "./constants";
 import { CustomId } from "./custom-id";
 import type { Principal } from "./domain";
+import { GistSurface } from "./surface";
 import type {
   CardRender,
   CommitInspect,
@@ -47,11 +49,38 @@ const DEADLINE_OPTIONS: readonly [
   SelectOption,
   SelectOption,
 ] = [
-  Components.selectOption({ label: "Unlimited", value: "unlimited", description: "No edit deadline" }),
+  Components.selectOption({
+    label: "Unlimited",
+    value: "unlimited",
+    description: "No edit deadline",
+  }),
   Components.selectOption({ label: "1 Hour", value: "1h", description: "Lock edits after 1 hour" }),
-  Components.selectOption({ label: "24 Hours", value: "24h", description: "Lock edits after 24 hours" }),
+  Components.selectOption({
+    label: "24 Hours",
+    value: "24h",
+    description: "Lock edits after 24 hours",
+  }),
   Components.selectOption({ label: "7 Days", value: "7d", description: "Lock edits after 7 days" }),
-  Components.selectOption({ label: "30 Days", value: "30d", description: "Lock edits after 30 days" }),
+  Components.selectOption({
+    label: "30 Days",
+    value: "30d",
+    description: "Lock edits after 30 days",
+  }),
+];
+
+const buildDmEditorOptions = (onlyMeDefault: boolean): readonly [SelectOption, SelectOption] => [
+  Components.selectOption({
+    label: "Everyone in this chat",
+    value: GistConstants.DM_EDITORS_EVERYONE,
+    description: "Anyone in this DM or group chat can edit",
+    default: !onlyMeDefault,
+  }),
+  Components.selectOption({
+    label: "Only Me (Read-Only)",
+    value: GistConstants.DM_EDITORS_ONLY_ME,
+    description: "Only you can edit; others can view and inspect",
+    default: onlyMeDefault,
+  }),
 ];
 
 const TOOL_OPTIONS: readonly [SelectOption, SelectOption, SelectOption, SelectOption] = [
@@ -77,18 +106,20 @@ const TOOL_OPTIONS: readonly [SelectOption, SelectOption, SelectOption, SelectOp
   }),
 ];
 
+const decodeUserId = Schema.decodeSync(UserId);
+const decodeRoleId = Schema.decodeSync(RoleId);
+
 const toSelectDefaultValue = (principal: Principal): SelectDefaultValue =>
   Match.value(principal.kind).pipe(
-    Match.when("user", () => Components.userDefaultValue(BigInt(principal.id) as UserId)),
-    Match.when("role", () => Components.roleDefaultValue(BigInt(principal.id) as RoleId)),
+    Match.when("user", () => Components.userDefaultValue(decodeUserId(principal.id))),
+    Match.when("role", () => Components.roleDefaultValue(decodeRoleId(principal.id))),
     Match.exhaustive,
   );
 
 const buildContainer = (
   children: ReadonlyArray<ContainerChildComponent>,
   accentColor: number,
-): MessageComponent =>
-  Result.getOrThrow(Components.containerOf(children, { accentColor }));
+): MessageComponent => Result.getOrThrow(Components.containerOf(children, { accentColor }));
 
 const publicCard = (card: CardRender): MessageComponent =>
   buildContainer(
@@ -139,7 +170,31 @@ const encodePublicCardPatchJson = (card: CardRender): Effect.Effect<string, Sche
     attachments: [],
   });
 
-const newModal = (): CreateInteractionResponseBody => {
+const newModal = (surface: GistSurface): CreateInteractionResponseBody => {
+  const editorsSlot = GistSurface.$match(surface, {
+    Guild: () => ({
+      label: "Allowed Editors",
+      description: "Optional users or roles permitted to edit",
+      component: Components.mentionableSelect({
+        customId: GistConstants.MODAL_FIELD_EDITORS,
+        required: false,
+        minValues: 0,
+        maxValues: GistConstants.MAX_ALLOWED_EDITORS,
+        placeholder: "Leave empty to allow anyone",
+      }),
+    }),
+    DirectMessage: () => ({
+      label: "Allowed Editors",
+      description: "Choose who can edit this gist in this chat",
+      component: Components.stringSelect({
+        customId: GistConstants.MODAL_FIELD_EDITORS,
+        required: false,
+        placeholder: "Everyone in this chat",
+        options: buildDmEditorOptions(false),
+      }),
+    }),
+  });
+
   const modal = ModalBuilder.empty()
     .customId(CustomId.encodeNew())
     .title("Create New Gist")
@@ -152,17 +207,7 @@ const newModal = (): CreateInteractionResponseBody => {
         placeholder: "e.g. Deploy Checklist",
       }),
     })
-    .label({
-      label: "Allowed Editors",
-      description: "Optional users or roles permitted to edit",
-      component: Components.mentionableSelect({
-        customId: GistConstants.MODAL_FIELD_EDITORS,
-        required: false,
-        minValues: 0,
-        maxValues: GistConstants.MAX_ALLOWED_EDITORS,
-        placeholder: "Leave empty to allow anyone",
-      }),
-    })
+    .label(editorsSlot)
     .label({
       label: "Extension",
       description: "Language tag for syntax highlighting",
@@ -201,10 +246,17 @@ const updateModal = (params: {
   readonly title: string;
   readonly content: string;
   readonly defaultMessage: string;
+  readonly isEditAgain?: boolean;
 }): CreateInteractionResponseBody => {
   const modalTitle = `Update ${params.title}`.slice(0, 45);
+
+  const customId =
+    params.isEditAgain === true
+      ? CustomId.encodeEditAgainModal(params.originMsgId, params.baseHash)
+      : CustomId.encodeUpdateModal(params.originMsgId, params.baseHash);
+
   const modal = ModalBuilder.empty()
-    .customId(CustomId.encodeUpdateModal(params.originMsgId, params.baseHash))
+    .customId(customId)
     .title(modalTitle)
     .label({
       label: "Content",
@@ -229,24 +281,49 @@ const updateModal = (params: {
   return InteractionResponse.modal(modal);
 };
 
-const settingsModal = (originMsgId: string, head: HeadModal): CreateInteractionResponseBody => {
-  const defaultValues = Arr.map(head.allowedEditors, toSelectDefaultValue);
-  const mentionableOptions =
-    defaultValues.length > 0
-      ? {
-          customId: GistConstants.MODAL_FIELD_EDITORS,
-          required: false,
-          minValues: 0,
-          maxValues: GistConstants.MAX_ALLOWED_EDITORS,
-          defaultValues,
-        }
-      : {
-          customId: GistConstants.MODAL_FIELD_EDITORS,
-          required: false,
-          minValues: 0,
-          maxValues: GistConstants.MAX_ALLOWED_EDITORS,
-          placeholder: "Leave empty to allow anyone",
-        };
+const settingsModal = (
+  originMsgId: string,
+  head: HeadModal,
+  surface: GistSurface,
+): CreateInteractionResponseBody => {
+  const editorsSlot = GistSurface.$match(surface, {
+    Guild: () => {
+      const defaultValues = Arr.map(head.allowedEditors, toSelectDefaultValue);
+
+      const mentionableOptions =
+        defaultValues.length > 0
+          ? {
+              customId: GistConstants.MODAL_FIELD_EDITORS,
+              required: false,
+              minValues: 0,
+              maxValues: GistConstants.MAX_ALLOWED_EDITORS,
+              defaultValues,
+            }
+          : {
+              customId: GistConstants.MODAL_FIELD_EDITORS,
+              required: false,
+              minValues: 0,
+              maxValues: GistConstants.MAX_ALLOWED_EDITORS,
+              placeholder: "Leave empty to allow anyone",
+            };
+
+      return {
+        label: "Allowed Editors",
+        description: "Users or roles permitted to edit this gist",
+        component: Components.mentionableSelect(mentionableOptions),
+      };
+    },
+    DirectMessage: () => ({
+      label: "Allowed Editors",
+      description: "Choose who can edit this gist in this chat",
+      component: Components.stringSelect({
+        customId: GistConstants.MODAL_FIELD_EDITORS,
+        required: false,
+        placeholder: "Everyone in this chat",
+        options: buildDmEditorOptions(head.allowedEditors.length > 0),
+      }),
+    }),
+  });
 
   const modal = ModalBuilder.empty()
     .customId(CustomId.encodeSettingModal(originMsgId))
@@ -260,11 +337,7 @@ const settingsModal = (originMsgId: string, head: HeadModal): CreateInteractionR
         value: head.title,
       }),
     })
-    .label({
-      label: "Allowed Editors",
-      description: "Users or roles permitted to edit this gist",
-      component: Components.mentionableSelect(mentionableOptions),
-    })
+    .label(editorsSlot)
     .label({
       label: "Extension",
       component: Components.shortTextInput({
@@ -340,9 +413,11 @@ const revertPreviewComponents = (
   const revertMsg = Option.fromNullishOr(commit.revertMessage).pipe(
     Option.getOrElse(() => `Revert to v${commit.version}`),
   );
+
   const renderedBody = Option.fromNullishOr(commit.renderedBody).pipe(
     Option.getOrElse(() => commit.formattedText),
   );
+
   const header = [
     `### Revert Preview — ${commit.title}`,
     `Target: **v${commit.version}** (\`${commit.hash}\`) -> new commit on HEAD **v${commit.headVersion}** (\`${commit.headHash}\`)`,
@@ -377,6 +452,7 @@ const revertPreviewComponents = (
 const logPageComponents = (
   originMsgId: string,
   log: LogPage,
+  includeAnchorFile: boolean = false,
 ): ReadonlyArray<MessageComponent> => {
   const selectOptions: ReadonlyArray<SelectOption> = Arr.map(log.entries, (entry) =>
     Components.selectOption({
@@ -402,23 +478,32 @@ const logPageComponents = (
         options: selectOptions,
       }),
     );
+
     children.push(Components.actionRow(select));
   }
 
   children.push(
     Components.actionRow([
       Components.secondaryButton({
-        customId: CustomId.encodeLogPage(Math.max(0, log.page - 1)),
+        customId: CustomId.encodeLogPage(Math.max(0, log.page - 1), originMsgId),
         label: "Previous",
         disabled: prevDisabled,
       }),
       Components.secondaryButton({
-        customId: CustomId.encodeLogPage(log.page + 1),
+        customId: CustomId.encodeLogPage(log.page + 1, originMsgId),
         label: "Next",
         disabled: nextDisabled,
       }),
     ]),
   );
+
+  if (includeAnchorFile) {
+    children.push(
+      Components.file(Components.attachmentMedia(GistConstants.ANCHOR_FILENAME), {
+        spoiler: true,
+      }),
+    );
+  }
 
   return [buildContainer(children, GistConstants.ACCENT_INFO)];
 };
@@ -426,35 +511,43 @@ const logPageComponents = (
 const commitInspectorComponents = (
   originMsgId: string,
   commit: CommitInspect,
-): ReadonlyArray<MessageComponent> => [
-  buildContainer(
-    [
-      Components.textDisplay(commit.formattedText),
-      Components.smallSeparator({ divider: true }),
-      Components.actionRow([
-        Components.secondaryButton({
-          customId: CustomId.encodeLogAction(originMsgId, commit.version, "snap"),
-          label: "View Snapshot",
-        }),
-        Components.secondaryButton({
-          customId: CustomId.encodeLogAction(originMsgId, commit.version, "dprev"),
-          label: "Diff vs Prev",
-          disabled: commit.version <= 1,
-        }),
-        Components.secondaryButton({
-          customId: CustomId.encodeLogAction(originMsgId, commit.version, "dhead"),
-          label: "Diff vs HEAD",
-          disabled: commit.version === commit.headVersion,
-        }),
-        Components.primaryButton({
-          customId: CustomId.encodeLogAction(originMsgId, commit.version, "rev"),
-          label: `Revert to v${commit.version}`,
-        }),
-      ]),
-    ],
-    GistConstants.ACCENT_INFO,
-  ),
-];
+  includeAnchorFile: boolean = false,
+): ReadonlyArray<MessageComponent> => {
+  const children: Array<ContainerChildComponent> = [
+    Components.textDisplay(commit.formattedText),
+    Components.smallSeparator({ divider: true }),
+    Components.actionRow([
+      Components.secondaryButton({
+        customId: CustomId.encodeLogAction(originMsgId, commit.version, "snap"),
+        label: "View Snapshot",
+      }),
+      Components.secondaryButton({
+        customId: CustomId.encodeLogAction(originMsgId, commit.version, "dprev"),
+        label: "Diff vs Prev",
+        disabled: commit.version <= 1,
+      }),
+      Components.secondaryButton({
+        customId: CustomId.encodeLogAction(originMsgId, commit.version, "dhead"),
+        label: "Diff vs HEAD",
+        disabled: commit.version === commit.headVersion,
+      }),
+      Components.primaryButton({
+        customId: CustomId.encodeLogAction(originMsgId, commit.version, "rev"),
+        label: `Revert to v${commit.version}`,
+      }),
+    ]),
+  ];
+
+  if (includeAnchorFile) {
+    children.push(
+      Components.file(Components.attachmentMedia(GistConstants.ANCHOR_FILENAME), {
+        spoiler: true,
+      }),
+    );
+  }
+
+  return [buildContainer(children, GistConstants.ACCENT_INFO)];
+};
 
 const ephemeralNoticeComponents = (
   heading: string,
@@ -467,11 +560,15 @@ const ephemeralNoticeComponents = (
   ),
 ];
 
-const rawSourceV1 = (
-  view: FormattedView,
-): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+export interface EmbedWithFilesPayload {
+  readonly embeds: ReadonlyArray<Embed>;
+  readonly files: ReadonlyArray<UploadFile>;
+}
+
+const rawSourceV1 = (view: FormattedView): EmbedWithFilesPayload => {
   const safeBase = view.title.replace(/[^a-zA-Z0-9._-]+/gu, "_").slice(0, 64) || "gist";
   const filename = `${safeBase}.${view.ext}`;
+
   const embed = EmbedBuilder.empty()
     .title(`${view.title} (v${view.version} · ${view.hash})`)
     .description(view.rawContent.slice(0, 4096))
@@ -481,7 +578,9 @@ const rawSourceV1 = (
 
   return {
     embeds: [embed],
-    files: [DiscordClient.makeUploadFile(filename, utf8Encoder.encode(view.rawContent), "text/plain")],
+    files: [
+      DiscordClient.makeUploadFile(filename, utf8Encoder.encode(view.rawContent), "text/plain"),
+    ],
   };
 };
 
@@ -491,7 +590,7 @@ const overflowV1 = (params: {
   readonly filename: string;
   readonly text: string;
   readonly accentColor?: number;
-}): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+}): EmbedWithFilesPayload => {
   const embed = EmbedBuilder.empty()
     .title(params.title)
     .description(params.summary)
@@ -508,11 +607,9 @@ const overflowV1 = (params: {
   };
 };
 
-const staleConflictV1 = (
-  conflict: StaleConflict,
-): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+const staleConflictV1 = (conflict: StaleConflict): EmbedWithFilesPayload => {
   const summary = [
-    `HEAD moved from \`${conflict.expectedHash}\` to **v${conflict.headVersion}** (\`${conflict.headHash}\`) by **${conflict.headAuthorName}**.`,
+    `HEAD moved from \`${conflict.expectedHash}\` to **v${conflict.headVersion}** (\`${conflict.headHash}\`) by <@${conflict.headAuthorId}> \`${conflict.headAuthorName}@${conflict.headAuthorId}\`.`,
     "Your draft was NOT applied so newer edits were preserved.",
     conflict.inlineOk
       ? `Your unsaved draft is attached and shown below:\n\`\`\`${conflict.ext}\n${conflict.unsavedContent}\n\`\`\``
@@ -528,15 +625,53 @@ const staleConflictV1 = (
   });
 };
 
+const anchorExpiredV1 = (params: {
+  readonly unsavedContent: string;
+  readonly unsavedMessage: string;
+  readonly inlineOk: boolean;
+}): EmbedWithFilesPayload => {
+  const summary = [
+    `The ${GistConstants.EPHEMERAL_TTL_MINUTES}-minute preview window expired before this commit was saved.`,
+    "Click **Update** on the public gist again and paste your edits below so nothing is lost.",
+    `Commit message: \`${params.unsavedMessage}\``,
+    params.inlineOk
+      ? `Your unsaved draft is attached and shown below:\n\`\`\`txt\n${params.unsavedContent}\n\`\`\``
+      : "Your full unsaved draft is attached below as `unsaved-draft.txt`.",
+  ].join("\n\n");
+
+  return overflowV1({
+    title: "Preview Window Expired",
+    summary: summary.slice(0, 4096),
+    filename: "unsaved-draft.txt",
+    text: params.unsavedContent,
+    accentColor: GistConstants.ACCENT_WARNING,
+  });
+};
+
+const wrapCodeblock = (lang: string, text: string): string => {
+  const escaped = text.replaceAll("```", "`\u200b``");
+
+  return `\`\`\`${lang}\n${escaped}\n\`\`\``;
+};
+
 const diffResponseComponents = (diff: DiffInspect): ReadonlyArray<MessageComponent> => {
   const header = `Diff against \`${diff.baseHash}\` (\`+${diff.added} -${diff.removed}\`)${
     diff.headMoved ? ` — HEAD is now \`${diff.headHash}\`` : ""
   }`;
-  return ephemeralNoticeComponents(header, diff.diffText, GistConstants.ACCENT_INFO);
+
+  return ephemeralNoticeComponents(
+    header,
+    wrapCodeblock("diff", diff.diffText),
+    GistConstants.ACCENT_INFO,
+  );
 };
 
 const metadataResponseComponents = (meta: MetadataInspect): ReadonlyArray<MessageComponent> =>
-  ephemeralNoticeComponents(`Metadata — ${meta.title}`, meta.formattedText, GistConstants.ACCENT_INFO);
+  ephemeralNoticeComponents(
+    `Metadata — ${meta.title} (\`${meta.ext}\`)`,
+    meta.formattedText,
+    GistConstants.ACCENT_INFO,
+  );
 
 const encodeWebhookPatchV2 = (
   components: ReadonlyArray<MessageComponent>,
@@ -609,6 +744,8 @@ export const GistPayloads = {
   rawSourceV1,
   overflowV1,
   staleConflictV1,
+  anchorExpiredV1,
+  wrapCodeblock,
   diffResponseComponents,
   metadataResponseComponents,
   encodeWebhookPatchV2,

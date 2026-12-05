@@ -1,6 +1,7 @@
 use crate::constants::{
-    COMMIT_HASH_BYTES, FORMAT_VERSION, HAS_DEADLINE_NONE, HAS_DEADLINE_SOME, HEADER_FLAGS_DEFAULT,
-    MAGIC_DRAFT, MAGIC_HISTORY, MAX_ALLOWED_EDITORS, MAX_COMMITS, PAYLOAD_KIND_KEYFRAME,
+    COMMIT_HASH_BYTES, DRAFT_FLAG_HAS_ANCHOR, DRAFT_FORMAT_VERSION, FORMAT_VERSION,
+    HAS_DEADLINE_NONE, HAS_DEADLINE_SOME, HEADER_FLAGS_DEFAULT, MAGIC_DRAFT, MAGIC_HISTORY,
+    MAX_ALLOWED_EDITORS, MAX_COMMITS, MAX_ENCRYPTED_ANCHOR_BYTES, PAYLOAD_KIND_KEYFRAME,
     PAYLOAD_KIND_REVERSE_DELTA,
 };
 use crate::delta::ReverseDelta;
@@ -17,7 +18,10 @@ pub enum PayloadKind {
 }
 
 impl PayloadKind {
-    pub fn from_u8(value: u8) -> Result<Self, CoreError> {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
+    pub const fn from_u8(value: u8) -> Result<Self, CoreError> {
         match value {
             PAYLOAD_KIND_KEYFRAME => Ok(Self::Keyframe),
             PAYLOAD_KIND_REVERSE_DELTA => Ok(Self::ReverseDelta),
@@ -96,6 +100,7 @@ pub struct DraftFile {
     pub author_id: DiscordId,
     pub message: CommitMessage,
     pub content: GistContent,
+    pub encrypted_anchor: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +111,7 @@ pub struct HistoryHeader {
     pub head_offset: u32,
 }
 
+#[derive(Debug)]
 pub struct ByteReader<'a> {
     buf: &'a [u8],
     pos: usize,
@@ -117,7 +123,10 @@ impl<'a> ByteReader<'a> {
         Self { buf, pos: 0 }
     }
 
-    pub fn set_position(&mut self, pos: usize) -> Result<(), CoreError> {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
+    pub const fn set_position(&mut self, pos: usize) -> Result<(), CoreError> {
         if pos > self.buf.len() {
             return Err(CoreError::UnexpectedEof);
         }
@@ -130,16 +139,22 @@ impl<'a> ByteReader<'a> {
         self.buf.len().saturating_sub(self.pos)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], CoreError> {
         let end = self.pos.checked_add(len).ok_or(CoreError::UnexpectedEof)?;
-        if end > self.buf.len() {
-            return Err(CoreError::UnexpectedEof);
-        }
-        let slice = &self.buf[self.pos..end];
+        let slice = self
+            .buf
+            .get(self.pos..end)
+            .ok_or(CoreError::UnexpectedEof)?;
         self.pos = end;
         Ok(slice)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_array<const N: usize>(&mut self) -> Result<[u8; N], CoreError> {
         let slice = self.read_bytes(N)?;
         let mut out = [0u8; N];
@@ -147,26 +162,44 @@ impl<'a> ByteReader<'a> {
         Ok(out)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_u8(&mut self) -> Result<u8, CoreError> {
         Ok(self.read_array::<1>()?[0])
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if the buffer ends unexpectedly.
     pub fn read_u16(&mut self) -> Result<u16, CoreError> {
         Ok(u16::from_le_bytes(self.read_array::<2>()?))
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_u32(&mut self) -> Result<u32, CoreError> {
         Ok(u32::from_le_bytes(self.read_array::<4>()?))
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if the buffer ends unexpectedly.
     pub fn read_u64(&mut self) -> Result<u64, CoreError> {
         Ok(u64::from_le_bytes(self.read_array::<8>()?))
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_i64(&mut self) -> Result<i64, CoreError> {
         Ok(i64::from_le_bytes(self.read_array::<8>()?))
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if the buffer ends unexpectedly or contains invalid UTF-8.
     pub fn read_str(&mut self) -> Result<&'a str, CoreError> {
         let len = usize::from(self.read_u16()?);
         let bytes = self.read_bytes(len)?;
@@ -174,6 +207,7 @@ impl<'a> ByteReader<'a> {
     }
 }
 
+#[derive(Debug)]
 pub struct ByteWriter {
     buf: Vec<u8>,
 }
@@ -192,12 +226,12 @@ impl ByteWriter {
     }
 
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.buf.len()
     }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
@@ -225,6 +259,9 @@ impl ByteWriter {
         self.buf.extend_from_slice(bytes);
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn write_str(&mut self, value: &str) -> Result<(), CoreError> {
         let len = u16::try_from(value.len()).map_err(|_| CoreError::LengthOverflow)?;
         self.write_u16(len);
@@ -232,19 +269,27 @@ impl ByteWriter {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn patch_u32(&mut self, offset: usize, value: u32) -> Result<(), CoreError> {
         let end = offset.checked_add(4).ok_or(CoreError::LengthOverflow)?;
-        if end > self.buf.len() {
-            return Err(CoreError::LengthOverflow);
-        }
-        self.buf[offset..end].copy_from_slice(&value.to_le_bytes());
+        let target = self
+            .buf
+            .get_mut(offset..end)
+            .ok_or(CoreError::LengthOverflow)?;
+        target.copy_from_slice(&value.to_le_bytes());
         Ok(())
     }
 }
 
+#[derive(Debug)]
 pub struct HistoryArchive;
 
 impl HistoryArchive {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_header(reader: &mut ByteReader<'_>) -> Result<HistoryHeader, CoreError> {
         let magic = reader.read_array::<4>()?;
         if magic != MAGIC_HISTORY {
@@ -260,8 +305,7 @@ impl HistoryArchive {
         if commit_count == 0 {
             return Err(CoreError::EmptyHistory);
         }
-        let count_usize =
-            usize::try_from(commit_count).map_err(|_| CoreError::LengthOverflow)?;
+        let count_usize = usize::try_from(commit_count).map_err(|_| CoreError::LengthOverflow)?;
         if count_usize > MAX_COMMITS {
             return Err(CoreError::MaxCommitsReached { max: MAX_COMMITS });
         }
@@ -273,6 +317,9 @@ impl HistoryArchive {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_metadata_ref<'a>(
         reader: &mut ByteReader<'a>,
     ) -> Result<MetadataRef<'a>, CoreError> {
@@ -311,6 +358,9 @@ impl HistoryArchive {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_commit_header<'a>(
         reader: &mut ByteReader<'a>,
     ) -> Result<CommitHeader<'a>, CoreError> {
@@ -340,9 +390,12 @@ impl HistoryArchive {
         })
     }
 
-    pub fn read_head<'a>(
-        bytes: &'a [u8],
-    ) -> Result<(HistoryHeader, MetadataRef<'a>, CommitHeader<'a>), CoreError> {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
+    pub fn read_head(
+        bytes: &[u8],
+    ) -> Result<(HistoryHeader, MetadataRef<'_>, CommitHeader<'_>), CoreError> {
         let mut reader = ByteReader::new(bytes);
         let header = Self::read_header(&mut reader)?;
         let metadata = Self::read_metadata_ref(&mut reader)?;
@@ -353,9 +406,12 @@ impl HistoryArchive {
         Ok((header, metadata, head))
     }
 
-    pub fn scan_headers<'a>(
-        bytes: &'a [u8],
-    ) -> Result<(HistoryHeader, MetadataRef<'a>, Vec<CommitHeader<'a>>), CoreError> {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
+    pub fn scan_headers(
+        bytes: &[u8],
+    ) -> Result<(HistoryHeader, MetadataRef<'_>, Vec<CommitHeader<'_>>), CoreError> {
         let mut reader = ByteReader::new(bytes);
         let header = Self::read_header(&mut reader)?;
         let metadata = Self::read_metadata_ref(&mut reader)?;
@@ -370,6 +426,9 @@ impl HistoryArchive {
         Ok((header, metadata, commits))
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn decode(bytes: &[u8]) -> Result<HistoryFile, CoreError> {
         let (_, meta_ref, headers) = Self::scan_headers(bytes)?;
         let metadata = Metadata {
@@ -399,6 +458,9 @@ impl HistoryArchive {
         Ok(HistoryFile { metadata, commits })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn encode(history: &HistoryFile) -> Result<Vec<u8>, CoreError> {
         if history.commits.is_empty() {
             return Err(CoreError::EmptyHistory);
@@ -411,7 +473,9 @@ impl HistoryArchive {
             + history
                 .commits
                 .iter()
-                .map(|c| 48 + c.author_name.len() + c.message.as_str().len() + c.payload_bytes.len())
+                .map(|c| {
+                    48 + c.author_name.len() + c.message.as_str().len() + c.payload_bytes.len()
+                })
                 .sum::<usize>();
         let mut writer = ByteWriter::with_capacity(estimated);
 
@@ -466,6 +530,9 @@ impl HistoryArchive {
         Ok(writer.into_vec())
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn push_commit_bytes(
         history_bytes: &[u8],
         author_id: DiscordId,
@@ -487,8 +554,8 @@ impl HistoryArchive {
         let prev_head = Self::read_commit_header(&mut reader)?;
         let tail_start = history_bytes.len().saturating_sub(reader.remaining());
 
-        let prev_content = std::str::from_utf8(prev_head.payload_bytes)
-            .map_err(|_| CoreError::InvalidUtf8)?;
+        let prev_content =
+            std::str::from_utf8(prev_head.payload_bytes).map_err(|_| CoreError::InvalidUtf8)?;
         if content.as_str() == prev_content {
             return Err(CoreError::NoChangesDetected);
         }
@@ -514,8 +581,12 @@ impl HistoryArchive {
             .commit_count
             .checked_add(1)
             .ok_or(CoreError::LengthOverflow)?;
-        let metadata_slice = &history_bytes[14..head_offset];
-        let tail_slice = &history_bytes[tail_start..];
+        let metadata_slice = history_bytes
+            .get(14..head_offset)
+            .ok_or(CoreError::UnexpectedEof)?;
+        let tail_slice = history_bytes
+            .get(tail_start..)
+            .ok_or(CoreError::UnexpectedEof)?;
 
         let estimated = history_bytes.len() + content.as_bytes().len() + 128;
         let mut writer = ByteWriter::with_capacity(estimated);
@@ -559,22 +630,52 @@ impl HistoryArchive {
     }
 }
 
+#[derive(Debug)]
 pub struct DraftArchive;
 
 impl DraftArchive {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn encode(draft: &DraftFile) -> Result<Vec<u8>, CoreError> {
+        let anchor_extra = match draft.encrypted_anchor.as_ref() {
+            Some(anchor) => {
+                if anchor.len() > MAX_ENCRYPTED_ANCHOR_BYTES {
+                    return Err(CoreError::AnchorTooLarge {
+                        max: MAX_ENCRYPTED_ANCHOR_BYTES,
+                        actual: anchor.len(),
+                    });
+                }
+                2 + anchor.len()
+            }
+            None => 0,
+        };
+        let flags = if draft.encrypted_anchor.is_some() {
+            DRAFT_FLAG_HAS_ANCHOR
+        } else {
+            HEADER_FLAGS_DEFAULT
+        };
         let mut writer = ByteWriter::with_capacity(
-            32 + draft.message.as_str().len() + draft.content.as_bytes().len(),
+            32 + draft.message.as_str().len() + draft.content.as_bytes().len() + anchor_extra,
         );
         writer.write_bytes(&MAGIC_DRAFT);
-        writer.write_u8(FORMAT_VERSION);
+        writer.write_u8(DRAFT_FORMAT_VERSION);
+        writer.write_u8(flags);
         writer.write_bytes(&draft.base_hash.as_bytes());
         writer.write_u64(draft.author_id.as_u64());
         writer.write_str(draft.message.as_str())?;
         writer.write_str(draft.content.as_str())?;
+        if let Some(anchor) = draft.encrypted_anchor.as_ref() {
+            let anchor_len = u16::try_from(anchor.len()).map_err(|_| CoreError::LengthOverflow)?;
+            writer.write_u16(anchor_len);
+            writer.write_bytes(anchor);
+        }
         Ok(writer.into_vec())
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn decode(bytes: &[u8]) -> Result<DraftFile, CoreError> {
         let mut reader = ByteReader::new(bytes);
         let magic = reader.read_array::<4>()?;
@@ -582,21 +683,40 @@ impl DraftArchive {
             return Err(CoreError::InvalidMagic);
         }
         let format_version = reader.read_u8()?;
-        if format_version != FORMAT_VERSION {
+        if format_version != DRAFT_FORMAT_VERSION {
             return Err(CoreError::UnsupportedVersion(format_version));
+        }
+        let flags = reader.read_u8()?;
+        if flags & !DRAFT_FLAG_HAS_ANCHOR != 0 {
+            return Err(CoreError::InvalidDraftFlags(flags));
         }
         let base_hash = CommitHash::from_bytes(reader.read_array::<COMMIT_HASH_BYTES>()?);
         let author_id = DiscordId::from_u64(reader.read_u64()?);
         let message = CommitMessage::parse_strict(reader.read_str()?)?;
         let content = GistContent::parse(reader.read_str()?)?;
+        let encrypted_anchor = if flags & DRAFT_FLAG_HAS_ANCHOR != 0 {
+            let anchor_len = usize::from(reader.read_u16()?);
+            if anchor_len > MAX_ENCRYPTED_ANCHOR_BYTES {
+                return Err(CoreError::AnchorTooLarge {
+                    max: MAX_ENCRYPTED_ANCHOR_BYTES,
+                    actual: anchor_len,
+                });
+            }
+            Some(reader.read_bytes(anchor_len)?.to_vec())
+        } else {
+            None
+        };
         if reader.remaining() != 0 {
-            return Err(CoreError::CorruptDelta("trailing bytes in draft".to_owned()));
+            return Err(CoreError::CorruptDelta(
+                "trailing bytes in draft".to_owned(),
+            ));
         }
         Ok(DraftFile {
             base_hash,
             author_id,
             message,
             content,
+            encrypted_anchor,
         })
     }
 }
