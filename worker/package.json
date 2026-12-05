@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:wasm": "../scripts/build-wasm.sh",
+    "build:wasm": "bash ../scripts/build-wasm.sh",
     "typecheck": "effect-tsgo tsc -p tsconfig.json --noEmit",
     "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.ts src tests",
     "test": "bun test",
-    "register": "bun run ../scripts/register-commands.ts",
+    "register": "bun run scripts/register-commands.ts",
     "deploy:dry": "wrangler deploy --dry-run",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check"

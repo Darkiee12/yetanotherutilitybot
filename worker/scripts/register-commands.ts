@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import { CreateApplicationCommandBody } from "effecord/rest";
-import { botRegistry } from "../worker/src/index";
-import { DiscordConstants } from "../worker/src/shared/constants";
+import { botRegistry } from "@/index";
+import { DiscordConstants } from "@/shared/constants";
 
 const encodeCommandsJson = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Array(CreateApplicationCommandBody)),
