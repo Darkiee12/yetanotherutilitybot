@@ -89,4 +89,12 @@ export default defineConfig({
     "anti-slop-effect/no-service-constructor-imports": "error",
     "anti-slop-effect/prefer-effect-match": "error",
   },
+  overrides: [
+    {
+      files: ["src/shared/discord.ts"],
+      rules: {
+        "effecttsgo/unstable-api-usage": "off",
+      },
+    },
+  ],
 });

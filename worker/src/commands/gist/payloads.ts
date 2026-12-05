@@ -1,4 +1,3 @@
-import type { Effect } from "effect";
 import { Array as Arr, Match, Option, Result, Schema } from "effect";
 import { Components, EmbedBuilder, ModalBuilder } from "effecord/builders";
 import { InteractionResponse } from "effecord/interactions";
@@ -11,12 +10,12 @@ import {
 } from "effecord/model/message";
 import { RoleId } from "effecord/model/role";
 import { UserId } from "effecord/model/user";
-import {
-  type CreateInteractionResponseBody,
+import type {
+  CreateInteractionResponseBody,
   EditMessageBody,
   EditWebhookMessageBody,
   ExecuteWebhookBody,
-  type UploadFile,
+  UploadFile,
 } from "effecord/rest";
 import { DiscordConstants } from "@/shared/constants";
 import { DiscordClient } from "@/shared/discord";
@@ -37,10 +36,6 @@ import type {
 } from "./wasm";
 
 const utf8Encoder = new TextEncoder();
-
-const encodeEditMessageJson = Schema.encodeEffect(Schema.fromJsonString(EditMessageBody));
-const encodeEditWebhookJson = Schema.encodeEffect(Schema.fromJsonString(EditWebhookMessageBody));
-const encodeExecuteWebhookJson = Schema.encodeEffect(Schema.fromJsonString(ExecuteWebhookBody));
 
 const DEADLINE_OPTIONS: readonly [
   SelectOption,
@@ -163,22 +158,25 @@ const publicCardReplyBody = (card: CardRender): CreateInteractionResponseBody =>
     allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
   });
 
-const encodePublicCardPatchJson = (card: CardRender): Effect.Effect<string, Schema.SchemaError> =>
-  encodeEditMessageJson({
-    components: [publicCard(card)],
-    flags: DiscordConstants.FLAG_COMPONENTS_V2,
-    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-    attachments: [],
-  });
+const publicCardPatchBody = (card: CardRender): EditMessageBody => ({
+  components: [publicCard(card)],
+  flags: DiscordConstants.FLAG_COMPONENTS_V2,
+  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+  attachments: [],
+});
 
-const encodePublicCardInPlacePatchJson = (
-  card: CardRender,
-): Effect.Effect<string, Schema.SchemaError> =>
-  encodeEditWebhookJson({
-    components: [publicCard(card)],
-    flags: DiscordConstants.FLAG_COMPONENTS_V2,
-    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-  });
+const publicCardWebhookPatchBody = (card: CardRender): EditWebhookMessageBody => ({
+  components: [publicCard(card)],
+  flags: DiscordConstants.FLAG_COMPONENTS_V2,
+  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+  attachments: [],
+});
+
+const publicCardInPlacePatchBody = (card: CardRender): EditWebhookMessageBody => ({
+  components: [publicCard(card)],
+  flags: DiscordConstants.FLAG_COMPONENTS_V2,
+  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+});
 
 const newModal = (surface: GistSurface): CreateInteractionResponseBody => {
   const editorsSlot = GistSurface.$match(surface, {
@@ -683,67 +681,58 @@ const metadataResponseComponents = (meta: MetadataInspect): ReadonlyArray<Messag
     GistConstants.ACCENT_INFO,
   );
 
-const encodeWebhookPatchV2 = (
+const webhookPatchV2Body = (
   components: ReadonlyArray<MessageComponent>,
   clearAttachments: boolean = false,
-): Effect.Effect<string, Schema.SchemaError> =>
-  encodeEditWebhookJson(
-    clearAttachments
-      ? {
-          components,
-          flags: DiscordConstants.FLAG_EPHEMERAL_V2,
-          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-          attachments: [],
-        }
-      : {
-          components,
-          flags: DiscordConstants.FLAG_EPHEMERAL_V2,
-          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-        },
-  );
+): EditWebhookMessageBody =>
+  clearAttachments
+    ? {
+        components,
+        flags: DiscordConstants.FLAG_EPHEMERAL_V2,
+        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+        attachments: [],
+      }
+    : {
+        components,
+        flags: DiscordConstants.FLAG_EPHEMERAL_V2,
+        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+      };
 
-const encodeWebhookPatchV1 = (
+const webhookPatchV1Body = (
   embeds: ReadonlyArray<Embed>,
   clearAttachments: boolean = false,
-): Effect.Effect<string, Schema.SchemaError> =>
-  encodeEditWebhookJson(
-    clearAttachments
-      ? {
-          embeds,
-          flags: DiscordConstants.FLAG_EPHEMERAL,
-          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-          attachments: [],
-        }
-      : {
-          embeds,
-          flags: DiscordConstants.FLAG_EPHEMERAL,
-          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-        },
-  );
+): EditWebhookMessageBody =>
+  clearAttachments
+    ? {
+        embeds,
+        flags: DiscordConstants.FLAG_EPHEMERAL,
+        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+        attachments: [],
+      }
+    : {
+        embeds,
+        flags: DiscordConstants.FLAG_EPHEMERAL,
+        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+      };
 
-const encodeFollowupV2 = (
-  components: ReadonlyArray<MessageComponent>,
-): Effect.Effect<string, Schema.SchemaError> =>
-  encodeExecuteWebhookJson({
-    components,
-    flags: DiscordConstants.FLAG_EPHEMERAL_V2,
-    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-  });
+const followupV2Body = (components: ReadonlyArray<MessageComponent>): ExecuteWebhookBody => ({
+  components,
+  flags: DiscordConstants.FLAG_EPHEMERAL_V2,
+  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+});
 
-const encodeFollowupV1 = (
-  embeds: ReadonlyArray<Embed>,
-): Effect.Effect<string, Schema.SchemaError> =>
-  encodeExecuteWebhookJson({
-    embeds,
-    flags: DiscordConstants.FLAG_EPHEMERAL,
-    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-  });
+const followupV1Body = (embeds: ReadonlyArray<Embed>): ExecuteWebhookBody => ({
+  embeds,
+  flags: DiscordConstants.FLAG_EPHEMERAL,
+  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+});
 
 export const GistPayloads = {
   publicCard,
   publicCardReplyBody,
-  encodePublicCardPatchJson,
-  encodePublicCardInPlacePatchJson,
+  publicCardPatchBody,
+  publicCardWebhookPatchBody,
+  publicCardInPlacePatchBody,
   newModal,
   updateModal,
   settingsModal,
@@ -759,8 +748,8 @@ export const GistPayloads = {
   wrapCodeblock,
   diffResponseComponents,
   metadataResponseComponents,
-  encodeWebhookPatchV2,
-  encodeWebhookPatchV1,
-  encodeFollowupV2,
-  encodeFollowupV1,
+  webhookPatchV2Body,
+  webhookPatchV1Body,
+  followupV2Body,
+  followupV1Body,
 } as const;

@@ -34,13 +34,11 @@ const handleUpdateButton = (
       return HandlerContext.deferUpdateWithFollowup(
         ctx,
         Effect.gen(function* () {
-          const payloadJson = yield* GistPayloads.encodePublicCardInPlacePatchJson(readOnlyCard);
-
           yield* DiscordClient.editOriginalResponse({
             apiBase: ctx.env.DISCORD_API_BASE,
             applicationId: ctx.env.DISCORD_APPLICATION_ID,
             interactionToken: Redacted.value(ctx.interaction.token),
-            payloadJson,
+            body: GistPayloads.publicCardInPlacePatchBody(readOnlyCard),
             fetcher: ctx.fetcher,
           });
 
