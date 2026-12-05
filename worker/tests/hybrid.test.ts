@@ -207,6 +207,14 @@ const createHybridHarness = async () => {
       return { payload: decodeMockPayloadJson(body), files, attachmentUrls };
     }
 
+    if (body instanceof Uint8Array) {
+      return {
+        payload: decodeMockPayloadJson(new TextDecoder().decode(body)),
+        files,
+        attachmentUrls,
+      };
+    }
+
     return { payload: {}, files, attachmentUrls };
   };
 
@@ -314,10 +322,21 @@ const createHybridHarness = async () => {
           attachmentUrls: parsed.attachmentUrls,
         });
 
-        return new Response(JSON.stringify({ id: "777", ...parsed.payload }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
+        return new Response(
+          JSON.stringify(
+            buildDiscordMessageJson({
+              id: "777",
+              channelId: "200",
+              payload: parsed.payload,
+              files: parsed.files,
+              attachmentUrls: parsed.attachmentUrls,
+            }),
+          ),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
       }
     }
 
@@ -334,10 +353,21 @@ const createHybridHarness = async () => {
         attachmentUrls: parsed.attachmentUrls,
       });
 
-      return new Response(JSON.stringify({ id: "888", ...parsed.payload }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify(
+          buildDiscordMessageJson({
+            id: "888",
+            channelId: "200",
+            payload: parsed.payload,
+            files: parsed.files,
+            attachmentUrls: parsed.attachmentUrls,
+          }),
+        ),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
     }
 
     return new Response(`Unhandled mock URL: ${method} ${url}`, { status: 404 });

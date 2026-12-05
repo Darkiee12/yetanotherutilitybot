@@ -10,7 +10,13 @@ import { GistConstants } from "./constants";
 import { GistAuth, PrincipalSchema } from "./domain";
 import { GistPayloads } from "./payloads";
 import { LockTransport, LockTransportSchema } from "./transport";
-import { CardRenderSchema, CommitOutcome, GistCore, StaleConflictSchema } from "./wasm";
+import {
+  type CardRender,
+  CardRenderSchema,
+  CommitOutcome,
+  GistCore,
+  StaleConflictSchema,
+} from "./wasm";
 
 export const LockCommitRequestSchema = Schema.Struct({
   transport: LockTransportSchema,
@@ -186,7 +192,7 @@ const patchLiveMessage = (
   env: WorkerEnv,
   target: ResolvedLockTarget,
   originMsgId: string,
-  payloadJson: string,
+  card: CardRender,
   compressedHistory: Uint8Array,
   fetcher?: typeof fetch,
 ) => {
@@ -199,7 +205,7 @@ const patchLiveMessage = (
         botToken: env.DISCORD_BOT_TOKEN,
         channelId,
         messageId: originMsgId,
-        payloadJson,
+        body: GistPayloads.publicCardPatchBody(card),
         files,
         fetcher,
       }),
@@ -208,7 +214,7 @@ const patchLiveMessage = (
         apiBase: env.DISCORD_API_BASE,
         applicationId,
         interactionToken,
-        payloadJson,
+        body: GistPayloads.publicCardWebhookPatchBody(card),
         files,
         fetcher,
       }),
@@ -351,13 +357,12 @@ const executeCommitLocked = (
       Committed: ({ card, historyBytes }) =>
         Effect.gen(function* () {
           const compressed = yield* Gzip.compress(historyBytes);
-          const payloadJson = yield* GistPayloads.encodePublicCardPatchJson(card);
 
           const patchedMessage = yield* patchLiveMessage(
             env,
             target,
             req.originMsgId,
-            payloadJson,
+            card,
             compressed,
             fetcher,
           );
@@ -464,13 +469,12 @@ const executeSettingsLocked = (
     });
 
     const compressed = yield* Gzip.compress(updated.historyBytes);
-    const payloadJson = yield* GistPayloads.encodePublicCardPatchJson(updated.card);
 
     const patchedMessage = yield* patchLiveMessage(
       env,
       target,
       req.originMsgId,
-      payloadJson,
+      updated.card,
       compressed,
       fetcher,
     );

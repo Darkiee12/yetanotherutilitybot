@@ -193,19 +193,14 @@ const patchOriginalV2 = (
   files?: ReadonlyArray<UploadFile>,
   clearAttachments: boolean = false,
 ): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
-  GistPayloads.encodeWebhookPatchV2(components, clearAttachments).pipe(
-    Effect.flatMap((payloadJson) =>
-      DiscordClient.editOriginalResponse({
-        apiBase: ctx.env.DISCORD_API_BASE,
-        applicationId: ctx.env.DISCORD_APPLICATION_ID,
-        interactionToken: Redacted.value(ctx.interaction.token),
-        payloadJson,
-        files,
-        fetcher: ctx.fetcher,
-      }),
-    ),
-    Effect.asVoid,
-  );
+  DiscordClient.editOriginalResponse({
+    apiBase: ctx.env.DISCORD_API_BASE,
+    applicationId: ctx.env.DISCORD_APPLICATION_ID,
+    interactionToken: Redacted.value(ctx.interaction.token),
+    body: GistPayloads.webhookPatchV2Body(components, clearAttachments),
+    files,
+    fetcher: ctx.fetcher,
+  }).pipe(Effect.asVoid);
 
 const patchOriginalV1 = (
   ctx: FeatureDispatchContext,
@@ -215,19 +210,14 @@ const patchOriginalV1 = (
   },
   clearAttachments: boolean = false,
 ): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
-  GistPayloads.encodeWebhookPatchV1(payload.embeds, clearAttachments).pipe(
-    Effect.flatMap((payloadJson) =>
-      DiscordClient.editOriginalResponse({
-        apiBase: ctx.env.DISCORD_API_BASE,
-        applicationId: ctx.env.DISCORD_APPLICATION_ID,
-        interactionToken: Redacted.value(ctx.interaction.token),
-        payloadJson,
-        files: payload.files,
-        fetcher: ctx.fetcher,
-      }),
-    ),
-    Effect.asVoid,
-  );
+  DiscordClient.editOriginalResponse({
+    apiBase: ctx.env.DISCORD_API_BASE,
+    applicationId: ctx.env.DISCORD_APPLICATION_ID,
+    interactionToken: Redacted.value(ctx.interaction.token),
+    body: GistPayloads.webhookPatchV1Body(payload.embeds, clearAttachments),
+    files: payload.files,
+    fetcher: ctx.fetcher,
+  }).pipe(Effect.asVoid);
 
 const patchOriginalError = (
   ctx: FeatureDispatchContext,
@@ -244,19 +234,14 @@ const sendFollowupV2 = (
   components: ReadonlyArray<MessageComponent>,
   files?: ReadonlyArray<UploadFile>,
 ): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
-  GistPayloads.encodeFollowupV2(components).pipe(
-    Effect.flatMap((payloadJson) =>
-      DiscordClient.sendFollowupMessage({
-        apiBase: ctx.env.DISCORD_API_BASE,
-        applicationId: ctx.env.DISCORD_APPLICATION_ID,
-        interactionToken: Redacted.value(ctx.interaction.token),
-        payloadJson,
-        files,
-        fetcher: ctx.fetcher,
-      }),
-    ),
-    Effect.asVoid,
-  );
+  DiscordClient.sendFollowupMessage({
+    apiBase: ctx.env.DISCORD_API_BASE,
+    applicationId: ctx.env.DISCORD_APPLICATION_ID,
+    interactionToken: Redacted.value(ctx.interaction.token),
+    body: GistPayloads.followupV2Body(components),
+    files,
+    fetcher: ctx.fetcher,
+  }).pipe(Effect.asVoid);
 
 const sendFollowupV1 = (
   ctx: FeatureDispatchContext,
@@ -265,19 +250,14 @@ const sendFollowupV1 = (
     readonly files: ReadonlyArray<UploadFile>;
   },
 ): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
-  GistPayloads.encodeFollowupV1(payload.embeds).pipe(
-    Effect.flatMap((payloadJson) =>
-      DiscordClient.sendFollowupMessage({
-        apiBase: ctx.env.DISCORD_API_BASE,
-        applicationId: ctx.env.DISCORD_APPLICATION_ID,
-        interactionToken: Redacted.value(ctx.interaction.token),
-        payloadJson,
-        files: payload.files,
-        fetcher: ctx.fetcher,
-      }),
-    ),
-    Effect.asVoid,
-  );
+  DiscordClient.sendFollowupMessage({
+    apiBase: ctx.env.DISCORD_API_BASE,
+    applicationId: ctx.env.DISCORD_APPLICATION_ID,
+    interactionToken: Redacted.value(ctx.interaction.token),
+    body: GistPayloads.followupV1Body(payload.embeds),
+    files: payload.files,
+    fetcher: ctx.fetcher,
+  }).pipe(Effect.asVoid);
 
 const sendFollowupError = (
   ctx: FeatureDispatchContext,

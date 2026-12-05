@@ -291,6 +291,10 @@ const createMockHarness = async () => {
       return { payload: decodeMockPayloadJson(body), files };
     }
 
+    if (body instanceof Uint8Array) {
+      return { payload: decodeMockPayloadJson(new TextDecoder().decode(body)), files };
+    }
+
     return { payload: {}, files };
   };
 
@@ -373,10 +377,21 @@ const createMockHarness = async () => {
       const parsed = await parseFormOrJson(init);
       webhookPatches.push({ token, payload: parsed.payload, files: parsed.files });
 
-      return new Response(JSON.stringify({ id: "777", ...parsed.payload }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify(
+          buildDiscordMessageJson({
+            id: "777",
+            channelId: "200",
+            payload: parsed.payload,
+            files: parsed.files,
+            attachmentUrls: new Map(),
+          }),
+        ),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
     }
 
     return new Response(`Unhandled mock URL: ${method} ${url}`, { status: 404 });
@@ -830,7 +845,9 @@ describe("gistcord modular worker & DO end-to-end", () => {
     expect(JSON.stringify(commitPatch.payload)).toContain("Committed v2");
 
     const liveV2 = requireDefined(h.messages.get("20001"), "message 20001 v2");
-    expect(liveV2.payload.attachments).toEqual([]);
+    expect(liveV2.payload.attachments).toEqual([
+      { id: 0, filename: GistConstants.HISTORY_FILENAME },
+    ]);
     expect(liveV2.payload.allowed_mentions).toEqual({ parse: [] });
 
     await h.dispatch({

@@ -1,16 +1,26 @@
-import { Array as Arr, Data, Effect, Option, Schema } from "effect";
+import { Array as Arr, Data, Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { ApplicationId } from "effecord/model/application";
+import { ChannelId } from "effecord/model/channel";
+import { InteractionToken } from "effecord/model/interaction";
 import {
   ComponentType,
   type ContainerChildComponent,
-  Message,
+  type Message,
   type MessageComponent,
+  MessageId,
 } from "effecord/model/message";
 import {
   CreateInteractionResponseBody,
+  DiscordApiError,
+  DiscordRest,
   type EditMessageBody,
   type EditWebhookMessageBody,
   type ExecuteWebhookBody,
-  Multipart,
+  type InvalidGlobalRateLimitError,
+  type InvalidRequestLimitError,
+  type InvalidRestOptionsError,
+  type RestExecutionError,
   type UploadFile,
 } from "effecord/rest";
 import { DiscordConstants } from "./constants";
@@ -38,39 +48,88 @@ export interface MultipartInteractionReply {
   readonly files: ReadonlyArray<UploadFile>;
 }
 
-const DiscordErrorBodySchema = Schema.fromJsonString(
-  Schema.Struct({
-    code: Schema.Finite,
-  }),
-);
-
-const decodeDiscordErrorBody = Schema.decodeUnknownOption(DiscordErrorBodySchema);
-
 const encodeResponseBodyJson = Schema.encodeEffect(
   Schema.fromJsonString(CreateInteractionResponseBody),
 );
 
-const decodeMessageJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Message));
+const decodeChannelId = Schema.decodeUnknownEffect(ChannelId);
+const decodeMessageId = Schema.decodeUnknownEffect(MessageId);
+const decodeApplicationId = Schema.decodeUnknownEffect(ApplicationId);
+const decodeInteractionToken = Schema.decodeUnknownEffect(InteractionToken);
 
-const isWebhookExpiredError = (error: DiscordHttpError): boolean => {
-  if (error.status === DiscordConstants.STATUS_NOT_FOUND) {
-    return true;
-  }
-
-  return Option.exists(
-    decodeDiscordErrorBody(error.body),
-    (parsed) => parsed.code === DiscordConstants.DISCORD_ERROR_UNKNOWN_WEBHOOK,
+const resolveApiBase = (override?: string): string =>
+  Option.fromUndefinedOr(override).pipe(
+    Option.filter((v) => v.length > 0),
+    Option.getOrElse(() => DiscordConstants.API_BASE_DEFAULT),
   );
+
+const makeRestLayer = (params: {
+  readonly apiBase?: string;
+  readonly botToken?: string;
+  readonly fetcher?: typeof fetch;
+}) => {
+  const baseUrl = resolveApiBase(params.apiBase);
+  const token = Redacted.make(Option.getOrElse(Option.fromUndefinedOr(params.botToken), () => ""));
+
+  const httpLayer = Option.match(Option.fromUndefinedOr(params.fetcher), {
+    onNone: () => FetchHttpClient.layer,
+    onSome: (customFetch) =>
+      FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, customFetch))),
+  });
+
+  return DiscordRest.layer(token, { baseUrl }).pipe(Layer.provide(httpLayer));
 };
 
-const mapWebhookError = (error: DiscordHttpError): DiscordHttpError | WebhookExpiredError =>
-  isWebhookExpiredError(error)
-    ? new WebhookExpiredError({
-        status: error.status,
-        body: error.body,
-        route: error.route,
-      })
-    : error;
+type DiscordLayerError =
+  | RestExecutionError
+  | InvalidRestOptionsError
+  | InvalidGlobalRateLimitError
+  | InvalidRequestLimitError
+  | Schema.SchemaError;
+
+const isWebhookExpiredApiError = (error: DiscordApiError): boolean =>
+  error.status === DiscordConstants.STATUS_NOT_FOUND ||
+  error.body.code === DiscordConstants.DISCORD_ERROR_UNKNOWN_WEBHOOK;
+
+const mapBotRestError = (
+  route: string,
+  err: DiscordLayerError,
+): DiscordHttpError | Schema.SchemaError => {
+  if (Schema.isSchemaError(err)) {
+    return err;
+  }
+
+  if (err instanceof DiscordApiError) {
+    return new DiscordHttpError({
+      status: err.status,
+      body: err.body.message,
+      route,
+    });
+  }
+
+  const message = Predicate.isError(err) ? err.message : String(err);
+
+  return new DiscordHttpError({
+    status: 0,
+    body: message,
+    route,
+  });
+};
+
+const mapWebhookRestError = (
+  route: string,
+  err: DiscordLayerError,
+): WebhookExpiredError | DiscordHttpError | Schema.SchemaError => {
+  if (err instanceof DiscordApiError && isWebhookExpiredApiError(err)) {
+    return new WebhookExpiredError({
+      status: err.status,
+      body: err.body.message,
+      route,
+    });
+  }
+
+  return mapBotRestError(route, err);
+};
 
 const parseAttachmentIdFromUrl = (url: string): Option.Option<string> => {
   const match = /\/attachments\/\d+\/(\d+)\//u.exec(url);
@@ -165,73 +224,6 @@ const extractFileAttachment = (
   );
 };
 
-const parseRetryAfterMs = (response: Response): number => {
-  const header = Option.fromNullishOr(response.headers.get("retry-after"));
-
-  return Option.match(header, {
-    onNone: () => DiscordConstants.FALLBACK_RETRY_AFTER_MS,
-    onSome: (raw) => {
-      const parsed = Number.parseFloat(raw);
-
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        return DiscordConstants.FALLBACK_RETRY_AFTER_MS;
-      }
-
-      return Math.min(Math.ceil(parsed * 1000), DiscordConstants.MAX_RETRY_AFTER_MS);
-    },
-  });
-};
-
-const sleepMs = (ms: number): Effect.Effect<void> =>
-  Effect.promise(
-    () =>
-      new Promise((resolve) => {
-        setTimeout(resolve, ms);
-      }),
-  );
-
-const fetchWithRateLimitRetry = (
-  url: string,
-  init: RequestInit,
-  route: string,
-  fetcher: typeof fetch = globalThis.fetch,
-): Effect.Effect<Response, DiscordHttpError> => {
-  const attempt = (remaining: number): Effect.Effect<Response, DiscordHttpError> =>
-    Effect.tryPromise({
-      try: () => fetcher(url, init),
-      catch: (err) =>
-        new DiscordHttpError({
-          status: 0,
-          body: String(err),
-          route,
-        }),
-    }).pipe(
-      Effect.flatMap((res) => {
-        if (res.status === DiscordConstants.STATUS_TOO_MANY_REQUESTS && remaining > 0) {
-          const waitMs = parseRetryAfterMs(res);
-
-          return sleepMs(waitMs).pipe(Effect.andThen(attempt(remaining - 1)));
-        }
-
-        if (!res.ok) {
-          return Effect.tryPromise({
-            try: () => res.text(),
-            catch: () => "",
-          }).pipe(
-            Effect.orElseSucceed(() => ""),
-            Effect.flatMap((body) =>
-              Effect.fail(new DiscordHttpError({ status: res.status, body, route })),
-            ),
-          );
-        }
-
-        return Effect.succeed(res);
-      }),
-    );
-
-  return attempt(DiscordConstants.MAX_RATE_LIMIT_RETRIES);
-};
-
 const buildMultipartForm = (payloadJson: string, files: ReadonlyArray<UploadFile>): FormData => {
   const form = new FormData();
   form.set("payload_json", payloadJson);
@@ -276,12 +268,6 @@ const multipartInteractionResponse = (
     }),
   );
 
-const resolveApiBase = (override?: string): string =>
-  Option.fromUndefinedOr(override).pipe(
-    Option.filter((v) => v.length > 0),
-    Option.getOrElse(() => DiscordConstants.API_BASE_DEFAULT),
-  );
-
 const getMessage = (params: {
   readonly apiBase?: string;
   readonly botToken: string;
@@ -289,25 +275,17 @@ const getMessage = (params: {
   readonly messageId: string;
   readonly fetcher?: typeof fetch;
 }): Effect.Effect<Message, DiscordHttpError | Schema.SchemaError> => {
-  const base = resolveApiBase(params.apiBase);
   const route = `GET /channels/${params.channelId}/messages/${params.messageId}`;
 
-  return fetchWithRateLimitRetry(
-    `${base}/channels/${params.channelId}/messages/${params.messageId}`,
-    {
-      method: "GET",
-      headers: { authorization: `Bot ${params.botToken}` },
-    },
-    route,
-    params.fetcher,
-  ).pipe(
-    Effect.flatMap((res) =>
-      Effect.tryPromise({
-        try: () => res.text(),
-        catch: (err) => new DiscordHttpError({ status: res.status, body: String(err), route }),
-      }),
-    ),
-    Effect.flatMap(decodeMessageJson),
+  return Effect.gen(function* () {
+    const rest = yield* DiscordRest;
+    const channelId = yield* decodeChannelId(params.channelId);
+    const messageId = yield* decodeMessageId(params.messageId);
+
+    return yield* rest.messages.get({ channelId, messageId });
+  }).pipe(
+    Effect.provide(makeRestLayer(params)),
+    Effect.mapError((err) => mapBotRestError(route, err)),
   );
 };
 
@@ -316,31 +294,26 @@ const patchMessageMultipart = (params: {
   readonly botToken: string;
   readonly channelId: string;
   readonly messageId: string;
-  readonly payloadJson: string;
+  readonly body: EditMessageBody;
   readonly files: ReadonlyArray<UploadFile>;
   readonly fetcher?: typeof fetch;
 }): Effect.Effect<Message, DiscordHttpError | Schema.SchemaError> => {
-  const base = resolveApiBase(params.apiBase);
   const route = `PATCH /channels/${params.channelId}/messages/${params.messageId}`;
-  const form = buildMultipartForm(params.payloadJson, params.files);
 
-  return fetchWithRateLimitRetry(
-    `${base}/channels/${params.channelId}/messages/${params.messageId}`,
-    {
-      method: "PATCH",
-      headers: { authorization: `Bot ${params.botToken}` },
-      body: form,
-    },
-    route,
-    params.fetcher,
-  ).pipe(
-    Effect.flatMap((res) =>
-      Effect.tryPromise({
-        try: () => res.text(),
-        catch: (err) => new DiscordHttpError({ status: res.status, body: String(err), route }),
-      }),
-    ),
-    Effect.flatMap(decodeMessageJson),
+  return Effect.gen(function* () {
+    const rest = yield* DiscordRest;
+    const channelId = yield* decodeChannelId(params.channelId);
+    const messageId = yield* decodeMessageId(params.messageId);
+
+    return yield* rest.messages.edit({
+      channelId,
+      messageId,
+      body: params.body,
+      files: params.files,
+    });
+  }).pipe(
+    Effect.provide(makeRestLayer(params)),
+    Effect.mapError((err) => mapBotRestError(route, err)),
   );
 };
 
@@ -350,19 +323,17 @@ const getOriginalMessage = (params: {
   readonly interactionToken: string;
   readonly fetcher?: typeof fetch;
 }): Effect.Effect<Message, WebhookExpiredError | DiscordHttpError | Schema.SchemaError> => {
-  const base = resolveApiBase(params.apiBase);
   const route = "GET /webhooks/@original";
-  const url = `${base}/webhooks/${params.applicationId}/${params.interactionToken}/messages/@original`;
 
-  return fetchWithRateLimitRetry(url, { method: "GET" }, route, params.fetcher).pipe(
-    Effect.mapError(mapWebhookError),
-    Effect.flatMap((res) =>
-      Effect.tryPromise({
-        try: () => res.text(),
-        catch: (err) => new DiscordHttpError({ status: res.status, body: String(err), route }),
-      }),
-    ),
-    Effect.flatMap(decodeMessageJson),
+  return Effect.gen(function* () {
+    const rest = yield* DiscordRest;
+    const applicationId = yield* decodeApplicationId(params.applicationId);
+    const token = yield* decodeInteractionToken(params.interactionToken);
+
+    return yield* rest.interactions.getOriginalResponse({ applicationId, token });
+  }).pipe(
+    Effect.provide(makeRestLayer(params)),
+    Effect.mapError((err) => mapWebhookRestError(route, err)),
   );
 };
 
@@ -370,32 +341,26 @@ const patchOriginalMessage = (params: {
   readonly apiBase?: string;
   readonly applicationId: string;
   readonly interactionToken: string;
-  readonly payloadJson: string;
+  readonly body: EditWebhookMessageBody;
   readonly files: ReadonlyArray<UploadFile>;
   readonly fetcher?: typeof fetch;
 }): Effect.Effect<Message, WebhookExpiredError | DiscordHttpError | Schema.SchemaError> => {
-  const base = resolveApiBase(params.apiBase);
   const route = "PATCH /webhooks/@original";
-  const url = `${base}/webhooks/${params.applicationId}/${params.interactionToken}/messages/@original`;
-  const form = buildMultipartForm(params.payloadJson, params.files);
 
-  return fetchWithRateLimitRetry(
-    url,
-    {
-      method: "PATCH",
-      body: form,
-    },
-    route,
-    params.fetcher,
-  ).pipe(
-    Effect.mapError(mapWebhookError),
-    Effect.flatMap((res) =>
-      Effect.tryPromise({
-        try: () => res.text(),
-        catch: (err) => new DiscordHttpError({ status: res.status, body: String(err), route }),
-      }),
-    ),
-    Effect.flatMap(decodeMessageJson),
+  return Effect.gen(function* () {
+    const rest = yield* DiscordRest;
+    const applicationId = yield* decodeApplicationId(params.applicationId);
+    const token = yield* decodeInteractionToken(params.interactionToken);
+
+    return yield* rest.interactions.editOriginalResponse({
+      applicationId,
+      token,
+      body: params.body,
+      files: params.files,
+    });
+  }).pipe(
+    Effect.provide(makeRestLayer(params)),
+    Effect.mapError((err) => mapWebhookRestError(route, err)),
   );
 };
 
@@ -403,32 +368,39 @@ const editOriginalResponse = (params: {
   readonly apiBase?: string;
   readonly applicationId: string;
   readonly interactionToken: string;
-  readonly payloadJson: string;
+  readonly body: EditWebhookMessageBody;
   readonly files?: ReadonlyArray<UploadFile>;
   readonly fetcher?: typeof fetch;
-}): Effect.Effect<Response, WebhookExpiredError | DiscordHttpError> => {
-  const base = resolveApiBase(params.apiBase);
+}): Effect.Effect<Message, WebhookExpiredError | DiscordHttpError | Schema.SchemaError> => {
   const route = "PATCH /webhooks/@original";
-  const url = `${base}/webhooks/${params.applicationId}/${params.interactionToken}/messages/@original`;
 
   const filesOpt = Option.fromUndefinedOr(params.files).pipe(
     Option.filter((list) => list.length > 0),
   );
 
-  const init: RequestInit = Option.match(filesOpt, {
-    onNone: () => ({
-      method: "PATCH",
-      headers: { "content-type": DiscordConstants.CONTENT_TYPE_JSON },
-      body: params.payloadJson,
-    }),
-    onSome: (files) => ({
-      method: "PATCH",
-      body: buildMultipartForm(params.payloadJson, files),
-    }),
-  });
+  return Effect.gen(function* () {
+    const rest = yield* DiscordRest;
+    const applicationId = yield* decodeApplicationId(params.applicationId);
+    const token = yield* decodeInteractionToken(params.interactionToken);
 
-  return fetchWithRateLimitRetry(url, init, route, params.fetcher).pipe(
-    Effect.mapError(mapWebhookError),
+    return yield* Option.match(filesOpt, {
+      onNone: () =>
+        rest.interactions.editOriginalResponse({
+          applicationId,
+          token,
+          body: params.body,
+        }),
+      onSome: (files) =>
+        rest.interactions.editOriginalResponse({
+          applicationId,
+          token,
+          body: params.body,
+          files,
+        }),
+    });
+  }).pipe(
+    Effect.provide(makeRestLayer(params)),
+    Effect.mapError((err) => mapWebhookRestError(route, err)),
   );
 };
 
@@ -436,32 +408,39 @@ const createFollowupMessage = (params: {
   readonly apiBase?: string;
   readonly applicationId: string;
   readonly interactionToken: string;
-  readonly payloadJson: string;
+  readonly body: ExecuteWebhookBody;
   readonly files?: ReadonlyArray<UploadFile>;
   readonly fetcher?: typeof fetch;
-}): Effect.Effect<Response, WebhookExpiredError | DiscordHttpError> => {
-  const base = resolveApiBase(params.apiBase);
+}): Effect.Effect<Message, WebhookExpiredError | DiscordHttpError | Schema.SchemaError> => {
   const route = "POST /webhooks/followup";
-  const url = `${base}/webhooks/${params.applicationId}/${params.interactionToken}`;
 
   const filesOpt = Option.fromUndefinedOr(params.files).pipe(
     Option.filter((list) => list.length > 0),
   );
 
-  const init: RequestInit = Option.match(filesOpt, {
-    onNone: () => ({
-      method: "POST",
-      headers: { "content-type": DiscordConstants.CONTENT_TYPE_JSON },
-      body: params.payloadJson,
-    }),
-    onSome: (files) => ({
-      method: "POST",
-      body: buildMultipartForm(params.payloadJson, files),
-    }),
-  });
+  return Effect.gen(function* () {
+    const rest = yield* DiscordRest;
+    const applicationId = yield* decodeApplicationId(params.applicationId);
+    const token = yield* decodeInteractionToken(params.interactionToken);
 
-  return fetchWithRateLimitRetry(url, init, route, params.fetcher).pipe(
-    Effect.mapError(mapWebhookError),
+    return yield* Option.match(filesOpt, {
+      onNone: () =>
+        rest.interactions.createFollowup({
+          applicationId,
+          token,
+          body: params.body,
+        }),
+      onSome: (files) =>
+        rest.interactions.createFollowup({
+          applicationId,
+          token,
+          body: params.body,
+          files,
+        }),
+    });
+  }).pipe(
+    Effect.provide(makeRestLayer(params)),
+    Effect.mapError((err) => mapWebhookRestError(route, err)),
   );
 };
 
@@ -478,7 +457,6 @@ export const DiscordClient = {
   editOriginalResponse,
   createFollowupMessage,
   sendFollowupMessage: createFollowupMessage,
-  Multipart,
 } as const;
 
 export type { EditMessageBody, EditWebhookMessageBody, ExecuteWebhookBody, UploadFile };
