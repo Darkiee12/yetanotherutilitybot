@@ -6,10 +6,12 @@
   "scripts": {
     "build:wasm": "../scripts/build-wasm.sh",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint --ignore-pattern '**/pkg/**' src tests",
+    "lint": "oxlint src tests",
     "test": "bun test",
     "register": "bun run ../scripts/register-commands.ts",
-    "deploy:dry": "wrangler deploy --dry-run"
+    "deploy:dry": "wrangler deploy --dry-run",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
   },
   "dependencies": {
     "effecord": "github:Darkiee12/Effecord#26d9e6b769e1882ee1365fbb3b91c10541431714",
@@ -17,7 +19,9 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
+    "@oxlint/plugins": "1.91.0",
     "@types/bun": "latest",
+    "oxfmt": "^0.81.0",
     "oxlint": "1.91.0",
     "typescript": "7.0.2",
     "wrangler": "^4.171.0"
