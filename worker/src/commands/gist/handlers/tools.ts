@@ -52,7 +52,7 @@ const handleToolSelect = (
                   ctx,
                   GistPayloads.ephemeralNoticeComponents(
                     `Advance View — ${view.title} (v${view.version})`,
-                    view.formattedText,
+                    GistPayloads.wrapCodeblock("txt", view.formattedText),
                   ),
                 );
               } else {
@@ -77,7 +77,7 @@ const handleToolSelect = (
                   ctx,
                   GistPayloads.ephemeralNoticeComponents(
                     `Blame — ${view.title} (v${view.version})`,
-                    view.formattedText,
+                    GistPayloads.wrapCodeblock("txt", view.formattedText),
                   ),
                 );
               } else {

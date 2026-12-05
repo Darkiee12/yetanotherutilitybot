@@ -499,7 +499,7 @@ pub fn inspect_commit_impl(
     let (formatted_text, draft_bytes, draft_hash, revert_message, rendered_body) = match req.op {
         CommitInspectOp::Summary => {
             let text = format!(
-                "### Commit `v{}` (`{target_hash}`)\n**Author:** `{}@{}`\n**Timestamp:** <t:{}:F>\n**Churn:** `+{}/-{}`\n**Message:** {}",
+                "### Commit `v{0}` (`{target_hash}`)\n**Author:** <@{2}> `{1}@{2}`\n**Timestamp:** <t:{3}:F>\n**Churn:** `+{4}/-{5}`\n**Message:** {6}",
                 target.version.get(),
                 target.author_name,
                 target.author_id.as_u64(),

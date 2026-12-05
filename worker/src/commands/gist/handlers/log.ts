@@ -376,9 +376,16 @@ const handleLogActionButton = (
         );
 
         if (inspected.data.inlineOk) {
+          const inlineBody =
+            op === "snap"
+              ? inspected.data.ext === "md"
+                ? inspected.data.formattedText
+                : GistPayloads.wrapCodeblock(inspected.data.ext, inspected.data.formattedText)
+              : GistPayloads.wrapCodeblock("diff", inspected.data.formattedText);
+
           yield* HandlerContext.patchOriginalV2(
             ctx,
-            GistPayloads.ephemeralNoticeComponents(heading, inspected.data.formattedText),
+            GistPayloads.ephemeralNoticeComponents(heading, inlineBody),
           );
         } else {
           const ext = op === "snap" ? inspected.data.ext : "diff";

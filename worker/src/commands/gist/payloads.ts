@@ -609,7 +609,7 @@ const overflowV1 = (params: {
 
 const staleConflictV1 = (conflict: StaleConflict): EmbedWithFilesPayload => {
   const summary = [
-    `HEAD moved from \`${conflict.expectedHash}\` to **v${conflict.headVersion}** (\`${conflict.headHash}\`) by **${conflict.headAuthorName}**.`,
+    `HEAD moved from \`${conflict.expectedHash}\` to **v${conflict.headVersion}** (\`${conflict.headHash}\`) by <@${conflict.headAuthorId}> \`${conflict.headAuthorName}@${conflict.headAuthorId}\`.`,
     "Your draft was NOT applied so newer edits were preserved.",
     conflict.inlineOk
       ? `Your unsaved draft is attached and shown below:\n\`\`\`${conflict.ext}\n${conflict.unsavedContent}\n\`\`\``
@@ -648,17 +648,27 @@ const anchorExpiredV1 = (params: {
   });
 };
 
+const wrapCodeblock = (lang: string, text: string): string => {
+  const escaped = text.replaceAll("```", "`\u200b``");
+
+  return `\`\`\`${lang}\n${escaped}\n\`\`\``;
+};
+
 const diffResponseComponents = (diff: DiffInspect): ReadonlyArray<MessageComponent> => {
   const header = `Diff against \`${diff.baseHash}\` (\`+${diff.added} -${diff.removed}\`)${
     diff.headMoved ? ` — HEAD is now \`${diff.headHash}\`` : ""
   }`;
 
-  return ephemeralNoticeComponents(header, diff.diffText, GistConstants.ACCENT_INFO);
+  return ephemeralNoticeComponents(
+    header,
+    wrapCodeblock("diff", diff.diffText),
+    GistConstants.ACCENT_INFO,
+  );
 };
 
 const metadataResponseComponents = (meta: MetadataInspect): ReadonlyArray<MessageComponent> =>
   ephemeralNoticeComponents(
-    `Metadata — ${meta.title}`,
+    `Metadata — ${meta.title} (\`${meta.ext}\`)`,
     meta.formattedText,
     GistConstants.ACCENT_INFO,
   );
@@ -735,6 +745,7 @@ export const GistPayloads = {
   overflowV1,
   staleConflictV1,
   anchorExpiredV1,
+  wrapCodeblock,
   diffResponseComponents,
   metadataResponseComponents,
   encodeWebhookPatchV2,

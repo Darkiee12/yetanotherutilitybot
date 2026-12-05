@@ -184,7 +184,7 @@ impl Renderer {
             let hash_str = commit.hash.to_hex7_str(&mut hex_buf);
             let _ = write!(
                 formatted,
-                "\n`v{}` · `{hash_str}` · `+{}/-{}` · {} · `{}@{}` · <t:{}:R>",
+                "\n`v{0}` · `{hash_str}` · `+{1}/-{2}` · {3} · <@{5}> `{4}@{5}` · <t:{6}:R>",
                 commit.version.get(),
                 commit.added,
                 commit.removed,
@@ -274,8 +274,7 @@ impl Renderer {
         let mut hex_buf = [0u8; COMMIT_HASH_HEX_LEN];
         let hash_str = head.hash.to_hex7_str(&mut hex_buf);
 
-        let mut out = String::with_capacity(512 + top_contributors.len() * 64);
-        let _ = writeln!(out, "### Metadata: {} (`{}`)", metadata.title, metadata.ext);
+        let mut out = String::with_capacity(512 + top_contributors.len() * 80);
         let _ = writeln!(
             out,
             "**Version:** `v{}` (`{hash_str}`) · **Commits:** `{commit_count}`",
@@ -287,20 +286,20 @@ impl Renderer {
         );
         let _ = writeln!(
             out,
-            "**Created:** `{}@{}` at <t:{}:F>",
+            "**Created:** <@{1}> `{0}@{1}` at <t:{2}:F>",
             metadata.created_by_name,
             metadata.created_by_id.as_u64(),
             metadata.created_at
         );
         let _ = writeln!(
             out,
-            "**Last Updated:** `{}@{}` at <t:{}:F>",
+            "**Last Updated:** <@{1}> `{0}@{1}` at <t:{2}:F>",
             head.author_name,
             head.author_id.as_u64(),
             head.timestamp
         );
         if metadata.allowed_editors.as_slice().is_empty() {
-            let _ = writeln!(out, "**Edit Access:** Anyone in server");
+            let _ = writeln!(out, "**Edit Access:** Anyone in this chat");
         } else {
             let _ = writeln!(
                 out,
@@ -320,7 +319,7 @@ impl Renderer {
         for (idx, contributor) in top_contributors.iter().enumerate() {
             let _ = write!(
                 out,
-                "\n{}. `{}@{}` — {} commit(s), `+{}/-{}`",
+                "\n{0}. <@{2}> `{1}@{2}` — {3} commit(s), `+{4}/-{5}`",
                 idx + 1,
                 contributor.author_name,
                 contributor.author_id,
