@@ -83,6 +83,9 @@ interface MockInteractionPayload {
   readonly token?: string;
   readonly version?: number;
   readonly channel_id?: string;
+  readonly guild_id?: string;
+  readonly context?: number;
+  readonly authorizing_integration_owners?: Readonly<Record<string, string>>;
   readonly app_permissions?: string;
   readonly member?: ReturnType<typeof makeMember>;
   readonly message?: Partial<MockDiscordMessage>;
@@ -389,6 +392,7 @@ const createMockHarness = async () => {
     DISCORD_APPLICATION_ID: "111111111111111111",
     DISCORD_PUBLIC_KEY: keys.publicKeyHex,
     DISCORD_BOT_TOKEN: "mock-bot-token",
+    ANCHOR_TOKEN_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     DISCORD_API_BASE: "https://discord.mock/api/v10",
     GIST_LOCK: {
       idFromName: (name: string) => ({ toString: () => name }),
@@ -410,7 +414,19 @@ const createMockHarness = async () => {
   };
 
   const dispatch = async (payload: MockInteractionPayload) => {
-    const req = await signInteractionRequest(keys.privateKey, payload);
+    const enriched: MockInteractionPayload =
+      payload.member !== undefined &&
+      payload.context === undefined &&
+      payload.authorizing_integration_owners === undefined
+        ? {
+            ...payload,
+            context: 0,
+            authorizing_integration_owners: { "0": "999999999999999999" },
+            app_permissions: payload.app_permissions ?? BOT_FULL_PERMS,
+          }
+        : payload;
+
+    const req = await signInteractionRequest(keys.privateKey, enriched);
     const pending: Array<Promise<unknown>> = [];
 
     const res = await Effect.runPromise(
@@ -584,6 +600,8 @@ describe("gistcord modular worker & DO end-to-end", () => {
       token: "tok-new-denied",
       version: 1,
       channel_id: "100",
+      context: 0,
+      authorizing_integration_owners: { "1": "1001" },
       app_permissions: VIEW_ONLY_PERMS,
       member: makeMember("1001", "alice"),
       data: {

@@ -1,16 +1,19 @@
 import { Data, Effect, Match, Option, Schema } from "effect";
+import type { Message } from "effecord/model/message";
 import type { WorkerEnv } from "@/env";
+import { AnchorToken } from "@/shared/anchor";
 import { AttachmentCache } from "@/shared/cache";
 import { DiscordConstants } from "@/shared/constants";
-import { DiscordClient } from "@/shared/discord";
+import { DiscordClient, WebhookExpiredError } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "./constants";
 import { GistAuth, PrincipalSchema } from "./domain";
 import { GistPayloads } from "./payloads";
+import { LockTransport, LockTransportSchema } from "./transport";
 import { CardRenderSchema, CommitOutcome, GistCore, StaleConflictSchema } from "./wasm";
 
 export const LockCommitRequestSchema = Schema.Struct({
-  channelId: Schema.String,
+  transport: LockTransportSchema,
   originMsgId: Schema.String,
   draftUrl: Schema.String,
   draftAttachmentId: Schema.NullOr(Schema.String),
@@ -25,7 +28,7 @@ export const LockCommitRequestSchema = Schema.Struct({
 export type LockCommitRequest = typeof LockCommitRequestSchema.Type;
 
 export const LockSettingsRequestSchema = Schema.Struct({
-  channelId: Schema.String,
+  transport: LockTransportSchema,
   originMsgId: Schema.String,
   actorId: Schema.String,
   actorIsModerator: Schema.Boolean,
@@ -41,6 +44,11 @@ export type LockSettingsRequest = typeof LockSettingsRequestSchema.Type;
 export const LockResponseSchema = Schema.Union([
   Schema.TaggedStruct("Committed", { card: CardRenderSchema }),
   Schema.TaggedStruct("StaleConflict", { conflict: StaleConflictSchema }),
+  Schema.TaggedStruct("AnchorExpired", {
+    unsavedContent: Schema.String,
+    unsavedMessage: Schema.String,
+    inlineOk: Schema.Boolean,
+  }),
   Schema.TaggedStruct("SettingsUpdated", { card: CardRenderSchema }),
   Schema.TaggedStruct("Rejected", { code: Schema.String, message: Schema.String }),
 ]);
@@ -53,6 +61,16 @@ export class GistLockError extends Data.TaggedError("GistLockError")<{
   readonly reason: string;
   readonly cause?: unknown;
 }> {}
+
+interface CommittedHeadState {
+  readonly headHash: string;
+  readonly headVersion: number;
+  readonly headAuthorId: string;
+  readonly headAuthorName: string;
+  readonly title: string;
+  readonly ext: string;
+  readonly historyAttachmentUrl: Option.Option<string>;
+}
 
 const decodeCommitRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(LockCommitRequestSchema),
@@ -103,19 +121,180 @@ const checkEditorAccess = (params: {
       });
 };
 
+type ResolvedLockTarget = Data.TaggedEnum<{
+  readonly BotChannel: {
+    readonly channelId: string;
+  };
+  readonly WebhookAnchor: {
+    readonly applicationId: string;
+    readonly interactionToken: string;
+  };
+}>;
+
+const ResolvedLockTarget = Data.taggedEnum<ResolvedLockTarget>();
+
+const resolveLockTarget = (
+  env: WorkerEnv,
+  transport: LockTransport,
+  originMsgId: string,
+  actorId: string,
+) =>
+  LockTransport.$match(transport, {
+    BotChannel: ({ channelId }) => Effect.succeed(ResolvedLockTarget.BotChannel({ channelId })),
+    WebhookAnchor: ({ applicationId, encryptedAnchor }) =>
+      AnchorToken.decrypt({
+        secret: env.ANCHOR_TOKEN_SECRET,
+        encryptedAnchor: new Uint8Array(encryptedAnchor),
+        originMsgId,
+        authorId: actorId,
+      }).pipe(
+        Effect.map((interactionToken) =>
+          ResolvedLockTarget.WebhookAnchor({ applicationId, interactionToken }),
+        ),
+      ),
+  });
+
+const fetchLiveMessage = (
+  env: WorkerEnv,
+  target: ResolvedLockTarget,
+  originMsgId: string,
+  fetcher?: typeof fetch,
+) =>
+  ResolvedLockTarget.$match(target, {
+    BotChannel: ({ channelId }) =>
+      DiscordClient.getMessage({
+        apiBase: env.DISCORD_API_BASE,
+        botToken: env.DISCORD_BOT_TOKEN,
+        channelId,
+        messageId: originMsgId,
+        fetcher,
+      }),
+    WebhookAnchor: ({ applicationId, interactionToken }) =>
+      DiscordClient.getOriginalMessage({
+        apiBase: env.DISCORD_API_BASE,
+        applicationId,
+        interactionToken,
+        fetcher,
+      }),
+  });
+
+const patchLiveMessage = (
+  env: WorkerEnv,
+  target: ResolvedLockTarget,
+  originMsgId: string,
+  payloadJson: string,
+  compressedHistory: Uint8Array,
+  fetcher?: typeof fetch,
+) => {
+  const files = [DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressedHistory)];
+
+  return ResolvedLockTarget.$match(target, {
+    BotChannel: ({ channelId }) =>
+      DiscordClient.patchMessageMultipart({
+        apiBase: env.DISCORD_API_BASE,
+        botToken: env.DISCORD_BOT_TOKEN,
+        channelId,
+        messageId: originMsgId,
+        payloadJson,
+        files,
+        fetcher,
+      }),
+    WebhookAnchor: ({ applicationId, interactionToken }) =>
+      DiscordClient.patchOriginalMessage({
+        apiBase: env.DISCORD_API_BASE,
+        applicationId,
+        interactionToken,
+        payloadJson,
+        files,
+        fetcher,
+      }),
+  });
+};
+
+const recordCommittedHead = (
+  committedHeads: Map<string, CommittedHeadState>,
+  originMsgId: string,
+  card: {
+    readonly hash: string;
+    readonly version: number;
+    readonly updatedById: string;
+    readonly updatedByName: string;
+    readonly title: string;
+    readonly ext: string;
+  },
+  patchedMessage: Message,
+): void => {
+  const historyUrl = DiscordClient.extractFileAttachment(
+    patchedMessage,
+    GistConstants.HISTORY_FILENAME,
+  ).pipe(Option.map((att) => att.url));
+
+  committedHeads.set(originMsgId, {
+    headHash: card.hash,
+    headVersion: card.version,
+    headAuthorId: card.updatedById,
+    headAuthorName: card.updatedByName,
+    title: card.title,
+    ext: card.ext,
+    historyAttachmentUrl: historyUrl,
+  });
+};
+
 const executeCommitLocked = (
   env: WorkerEnv,
   req: LockCommitRequest,
+  committedHeads: Map<string, CommittedHeadState>,
   fetcher?: typeof fetch,
 ): Effect.Effect<LockResponse> =>
   Effect.gen(function* () {
-    const liveMessage = yield* DiscordClient.getMessage({
-      apiBase: env.DISCORD_API_BASE,
-      botToken: env.DISCORD_BOT_TOKEN,
-      channelId: req.channelId,
-      messageId: req.originMsgId,
+    const draftGzip = yield* AttachmentCache.fetch(
+      req.draftUrl,
+      Option.fromNullishOr(req.draftAttachmentId),
       fetcher,
-    });
+    );
+
+    const draftRaw = yield* Gzip.inflateBounded(draftGzip, GistConstants.MAX_DECOMPRESSED_BYTES);
+    const draftModal = yield* GistCore.readDraftForModal(draftRaw);
+
+    const cachedHeadOpt = Option.fromUndefinedOr(committedHeads.get(req.originMsgId));
+
+    if (
+      LockTransport.$is("WebhookAnchor")(req.transport) &&
+      Option.isSome(cachedHeadOpt) &&
+      cachedHeadOpt.value.headHash !== draftModal.baseHash
+    ) {
+      const cached = cachedHeadOpt.value;
+
+      return LockResponse.StaleConflict({
+        conflict: {
+          kind: "staleConflict",
+          expectedHash: draftModal.baseHash,
+          headHash: cached.headHash,
+          headVersion: cached.headVersion,
+          headAuthorId: cached.headAuthorId,
+          headAuthorName: cached.headAuthorName,
+          unsavedContent: draftModal.content,
+          unsavedMessage: draftModal.message,
+          inlineOk: draftModal.content.length <= GistConstants.INLINE_EPHEMERAL_CAP,
+          title: cached.title,
+          ext: cached.ext,
+        },
+      });
+    }
+
+    const target = yield* resolveLockTarget(env, req.transport, req.originMsgId, req.authorId);
+
+    const liveMessage = yield* fetchLiveMessage(env, target, req.originMsgId, fetcher).pipe(
+      Effect.catchTag("WebhookExpiredError", () =>
+        Effect.fail(
+          new WebhookExpiredError({
+            status: DiscordConstants.STATUS_NOT_FOUND,
+            body: "expired",
+            route: "GET /webhooks/@original",
+          }),
+        ),
+      ),
+    );
 
     const historyAttOpt = DiscordClient.extractFileAttachment(
       liveMessage,
@@ -129,20 +308,15 @@ const executeCommitLocked = (
       });
     }
 
-    const [liveHistoryGzip, draftGzip] = yield* Effect.all(
-      [
-        AttachmentCache.fetch(historyAttOpt.value.url, historyAttOpt.value.attachmentId, fetcher),
-        AttachmentCache.fetch(req.draftUrl, Option.fromNullishOr(req.draftAttachmentId), fetcher),
-      ],
-      { concurrency: "unbounded" },
+    const liveHistoryGzip = yield* AttachmentCache.fetch(
+      historyAttOpt.value.url,
+      historyAttOpt.value.attachmentId,
+      fetcher,
     );
 
-    const [liveHistoryRaw, draftRaw] = yield* Effect.all(
-      [
-        Gzip.inflateBounded(liveHistoryGzip, GistConstants.MAX_DECOMPRESSED_BYTES),
-        Gzip.inflateBounded(draftGzip, GistConstants.MAX_DECOMPRESSED_BYTES),
-      ],
-      { concurrency: "unbounded" },
+    const liveHistoryRaw = yield* Gzip.inflateBounded(
+      liveHistoryGzip,
+      GistConstants.MAX_DECOMPRESSED_BYTES,
     );
 
     const head = yield* GistCore.readHeadForModal(liveHistoryRaw);
@@ -174,20 +348,46 @@ const executeCommitLocked = (
         Effect.gen(function* () {
           const compressed = yield* Gzip.compress(historyBytes);
           const payloadJson = yield* GistPayloads.encodePublicCardPatchJson(card);
-          yield* DiscordClient.patchMessageMultipart({
-            apiBase: env.DISCORD_API_BASE,
-            botToken: env.DISCORD_BOT_TOKEN,
-            channelId: req.channelId,
-            messageId: req.originMsgId,
+
+          const patchedMessage = yield* patchLiveMessage(
+            env,
+            target,
+            req.originMsgId,
             payloadJson,
-            files: [DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed)],
+            compressed,
             fetcher,
-          });
+          );
+
+          recordCommittedHead(committedHeads, req.originMsgId, card, patchedMessage);
 
           return LockResponse.Committed({ card });
         }),
     });
   }).pipe(
+    Effect.catchTag("WebhookExpiredError", () =>
+      AttachmentCache.fetch(
+        req.draftUrl,
+        Option.fromNullishOr(req.draftAttachmentId),
+        fetcher,
+      ).pipe(
+        Effect.flatMap((gzip) => Gzip.inflateBounded(gzip, GistConstants.MAX_DECOMPRESSED_BYTES)),
+        Effect.flatMap((raw) => GistCore.readDraftForModal(raw)),
+        Effect.map((draft) =>
+          LockResponse.AnchorExpired({
+            unsavedContent: draft.content,
+            unsavedMessage: draft.message,
+            inlineOk: draft.content.length <= GistConstants.INLINE_EPHEMERAL_CAP,
+          }),
+        ),
+        Effect.orElseSucceed(() =>
+          LockResponse.Rejected({
+            code: "ANCHOR_EXPIRED",
+            message:
+              "The 15-minute preview window expired before this commit could be saved. Please click Update again.",
+          }),
+        ),
+      ),
+    ),
     Effect.catch((err) =>
       Effect.succeed(
         LockResponse.Rejected({
@@ -201,16 +401,12 @@ const executeCommitLocked = (
 const executeSettingsLocked = (
   env: WorkerEnv,
   req: LockSettingsRequest,
+  committedHeads: Map<string, CommittedHeadState>,
   fetcher?: typeof fetch,
 ): Effect.Effect<LockResponse> =>
   Effect.gen(function* () {
-    const liveMessage = yield* DiscordClient.getMessage({
-      apiBase: env.DISCORD_API_BASE,
-      botToken: env.DISCORD_BOT_TOKEN,
-      channelId: req.channelId,
-      messageId: req.originMsgId,
-      fetcher,
-    });
+    const target = yield* resolveLockTarget(env, req.transport, req.originMsgId, req.actorId);
+    const liveMessage = yield* fetchLiveMessage(env, target, req.originMsgId, fetcher);
 
     const historyAttOpt = DiscordClient.extractFileAttachment(
       liveMessage,
@@ -261,18 +457,28 @@ const executeSettingsLocked = (
     const compressed = yield* Gzip.compress(updated.historyBytes);
     const payloadJson = yield* GistPayloads.encodePublicCardPatchJson(updated.card);
 
-    yield* DiscordClient.patchMessageMultipart({
-      apiBase: env.DISCORD_API_BASE,
-      botToken: env.DISCORD_BOT_TOKEN,
-      channelId: req.channelId,
-      messageId: req.originMsgId,
+    const patchedMessage = yield* patchLiveMessage(
+      env,
+      target,
+      req.originMsgId,
       payloadJson,
-      files: [DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed)],
+      compressed,
       fetcher,
-    });
+    );
+
+    recordCommittedHead(committedHeads, req.originMsgId, updated.card, patchedMessage);
 
     return LockResponse.SettingsUpdated({ card: updated.card });
   }).pipe(
+    Effect.catchTag("WebhookExpiredError", () =>
+      Effect.succeed(
+        LockResponse.Rejected({
+          code: "ANCHOR_EXPIRED",
+          message:
+            "The 15-minute settings window expired before saving. Please click Setting again.",
+        }),
+      ),
+    ),
     Effect.catch((err) =>
       Effect.succeed(
         LockResponse.Rejected({
@@ -286,6 +492,7 @@ const executeSettingsLocked = (
 export class GistLockDO {
   private readonly env: WorkerEnv;
   private readonly fetcher?: typeof fetch;
+  private readonly committedHeads = new Map<string, CommittedHeadState>();
   private queue: Promise<void> = Promise.resolve();
 
   constructor(_state: DurableObjectState | undefined, env: WorkerEnv, fetcher?: typeof fetch) {
@@ -311,7 +518,9 @@ export class GistLockDO {
       return this.runExclusive(async () => {
         const result = await Effect.runPromise(
           decodeCommitRequest(bodyText).pipe(
-            Effect.flatMap((req) => executeCommitLocked(this.env, req, this.fetcher)),
+            Effect.flatMap((req) =>
+              executeCommitLocked(this.env, req, this.committedHeads, this.fetcher),
+            ),
             Effect.catch((err) =>
               Effect.succeed(
                 LockResponse.Rejected({
@@ -332,7 +541,9 @@ export class GistLockDO {
       return this.runExclusive(async () => {
         const result = await Effect.runPromise(
           decodeSettingsRequest(bodyText).pipe(
-            Effect.flatMap((req) => executeSettingsLocked(this.env, req, this.fetcher)),
+            Effect.flatMap((req) =>
+              executeSettingsLocked(this.env, req, this.committedHeads, this.fetcher),
+            ),
             Effect.catch((err) =>
               Effect.succeed(
                 LockResponse.Rejected({

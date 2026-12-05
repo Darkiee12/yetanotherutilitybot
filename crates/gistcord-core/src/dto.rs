@@ -70,6 +70,8 @@ pub struct PrepareDraftRequest {
     pub author_id: String,
     pub message: Option<String>,
     pub content: String,
+    #[serde(default)]
+    pub encrypted_anchor: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,6 +98,8 @@ pub struct DraftModalData {
     pub author_id: String,
     pub message: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_anchor: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -192,6 +196,8 @@ pub struct InspectCommitRequest {
     pub version: u32,
     pub op: CommitInspectOp,
     pub author_id: Option<String>,
+    #[serde(default)]
+    pub encrypted_anchor: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize)]

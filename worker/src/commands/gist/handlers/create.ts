@@ -10,40 +10,36 @@ import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "@/commands/gist/constants";
 import { GistAuth } from "@/commands/gist/domain";
 import { GistPayloads } from "@/commands/gist/payloads";
+import { GistSurface } from "@/commands/gist/surface";
 import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const handleNewCommand = (
   interaction: ApplicationCommandInteraction,
 ): Effect.Effect<FeatureResponse> =>
-  GistAuth.checkBotChannelPermissions(interaction.appPermissions).pipe(
+  GistSurface.resolve(interaction).pipe(
+    Effect.tap((surface) => GistSurface.assertCanCreatePublic(surface)),
     Effect.match({
       onFailure: (err) =>
-        HandlerContext.immediateEphemeralError("Missing Bot Permissions", err.reason),
-      onSuccess: () =>
+        HandlerContext.immediateEphemeralError(
+          "Cannot Create Gist",
+          HandlerContext.formatErrorMessage(err),
+        ),
+      onSuccess: (surface) =>
         FeatureResponse.Json({
-          body: GistPayloads.newModal(),
+          body: GistPayloads.newModal(surface),
         }),
     }),
   );
 
 const handleNewModalSubmit = (
-  ctx: FeatureDispatchContext,
+  _ctx: FeatureDispatchContext,
   interaction: ModalSubmitInteraction,
 ): Effect.Effect<FeatureResponse> =>
   Effect.gen(function* () {
-    const permCheck = yield* GistAuth.checkBotChannelPermissions(interaction.appPermissions).pipe(
-      Effect.option,
-    );
+    const surface = yield* GistSurface.resolve(interaction);
+    yield* GistSurface.assertCanCreatePublic(surface);
 
-    if (Option.isNone(permCheck)) {
-      return HandlerContext.immediateEphemeralError(
-        "Missing Bot Permissions",
-        "Bot requires both VIEW_CHANNEL and READ_MESSAGE_HISTORY permissions in this channel.",
-      );
-    }
-
-    const actor = yield* HandlerContext.extractActor(interaction);
     const fields = ModalFields.from(interaction);
     const title = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_TITLE), () => "");
 
@@ -58,15 +54,28 @@ const handleNewModalSubmit = (
       .getStringSelect(GistConstants.MODAL_FIELD_DEADLINE)
       .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
 
-    const selectedEditors = Option.getOrElse(
-      fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
-      () => [],
-    );
+    const creatorId = GistSurface.userId(surface);
 
-    const allowedEditors = GistAuth.resolveMentionables(
-      selectedEditors,
-      Option.fromUndefinedOr(interaction.data.resolved),
-    );
+    const allowedEditors = GistSurface.$match(surface, {
+      Guild: () => {
+        const selectedEditors = Option.getOrElse(
+          fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
+          () => [],
+        );
+
+        return GistAuth.resolveMentionables(
+          selectedEditors,
+          Option.fromUndefinedOr(interaction.data.resolved),
+        );
+      },
+      DirectMessage: () => {
+        const dmChoice = fields
+          .getStringSelect(GistConstants.MODAL_FIELD_EDITORS)
+          .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
+
+        return GistSurface.resolveDmEditors(dmChoice, creatorId);
+      },
+    });
 
     const now = HandlerContext.nowUnixSec();
     const deadline = GistAuth.resolveDeadlineUnix(deadlineChoice, now, Option.none());
@@ -75,8 +84,8 @@ const handleNewModalSubmit = (
       title,
       ext,
       content,
-      authorId: String(actor.user.id),
-      authorName: actor.user.username,
+      authorId: creatorId,
+      authorName: GistSurface.username(surface),
       timestamp: now,
       deadline,
       allowedEditors,
@@ -91,7 +100,12 @@ const handleNewModalSubmit = (
     });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(HandlerContext.immediateEphemeralError("Could Not Create Gist", String(err))),
+      Effect.succeed(
+        HandlerContext.immediateEphemeralError(
+          "Could Not Create Gist",
+          HandlerContext.formatErrorMessage(err),
+        ),
+      ),
     ),
   );
 

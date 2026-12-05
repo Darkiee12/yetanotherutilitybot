@@ -1,25 +1,29 @@
-import { Array as Arr, Effect, Option } from "effect";
+import { Effect, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
 import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "@/commands/gist/constants";
-import { type DraftHash, GistAuth } from "@/commands/gist/domain";
+import type { DraftHash } from "@/commands/gist/domain";
 import { GistLock, LockResponse } from "@/commands/gist/lock";
 import { GistPayloads } from "@/commands/gist/payloads";
-import { HandlerContext } from "./context";
+import { GistSurface } from "@/commands/gist/surface";
+import { GistTransport, LockTransport } from "@/commands/gist/transport";
+import { GistCore } from "@/commands/gist/wasm";
+import { HandlerContext, InteractionContextError } from "./context";
 
 const handleCommitButton = (
   ctx: FeatureDispatchContext,
   interaction: MessageComponentInteraction,
   originMsgId: string,
   expectedDraftHash: DraftHash,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
+): Effect.Effect<FeatureResponse> => {
+  const transport = GistTransport.resolve(interaction, ctx.env.DISCORD_APPLICATION_ID);
+
+  return Effect.succeed(
     HandlerContext.deferEphemeral(
       ctx,
       Effect.gen(function* () {
-        const actor = yield* HandlerContext.extractActor(interaction);
-        const channelId = yield* HandlerContext.extractChannelId(interaction);
+        const surface = yield* GistSurface.resolve(interaction);
         const message = yield* HandlerContext.extractMessage(interaction);
 
         const draftAttOpt = DiscordClient.extractFileAttachment(
@@ -37,23 +41,42 @@ const handleCommitButton = (
           return;
         }
 
-        const memberRoleIds = Option.match(actor.member, {
-          onNone: () => [],
-          onSome: (m) => Arr.map(m.roles, (roleId) => String(roleId)),
+        const lockTransport = yield* GistTransport.$match(transport, {
+          BotChannel: ({ channelId }) => Effect.succeed(LockTransport.BotChannel({ channelId })),
+          WebhookAnchor: ({ applicationId }) =>
+            Effect.gen(function* () {
+              const { raw } = yield* HandlerContext.loadDraftFromMessage(message, ctx.fetcher);
+              const draftModal = yield* GistCore.readDraftForModal(raw);
+
+              return yield* Option.match(Option.fromUndefinedOr(draftModal.encryptedAnchor), {
+                onNone: () =>
+                  Effect.fail(
+                    new InteractionContextError({
+                      reason:
+                        "This draft preview is missing its encrypted anchor. Please reopen Update on the gist.",
+                    }),
+                  ),
+                onSome: (encryptedAnchor) =>
+                  Effect.succeed(
+                    LockTransport.WebhookAnchor({
+                      applicationId,
+                      encryptedAnchor,
+                    }),
+                  ),
+              });
+            }),
         });
 
-        const memberIsModerator = GistAuth.isModerator(actor.member);
-
         const result = yield* GistLock.commit(ctx.env, {
-          channelId,
+          transport: lockTransport,
           originMsgId,
           draftUrl: draftAttOpt.value.url,
           draftAttachmentId: Option.getOrNull(draftAttOpt.value.attachmentId),
           expectedDraftHash,
-          authorId: String(actor.user.id),
-          authorName: actor.user.username,
-          memberRoleIds,
-          memberIsModerator,
+          authorId: GistSurface.userId(surface),
+          authorName: GistSurface.username(surface),
+          memberRoleIds: GistSurface.memberRoleIds(surface),
+          memberIsModerator: GistSurface.isModerator(surface),
           timestamp: HandlerContext.nowUnixSec(),
         });
 
@@ -69,6 +92,11 @@ const handleCommitButton = (
             ),
           StaleConflict: ({ conflict }) =>
             HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
+          AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
+            HandlerContext.patchOriginalV1(
+              ctx,
+              GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
+            ),
           SettingsUpdated: ({ card }) =>
             HandlerContext.patchOriginalV2(
               ctx,
@@ -85,6 +113,7 @@ const handleCommitButton = (
       "Commit Failed",
     ),
   );
+};
 
 export const CommitHandlers = {
   handleCommitButton,

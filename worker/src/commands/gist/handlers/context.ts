@@ -1,36 +1,35 @@
 import { Data, Effect, Option, Predicate, Redacted, type Schema } from "effect";
 import { InteractionResponse } from "effecord/interactions";
-import type { GuildMember } from "effecord/model/guild";
 import {
+  type ContextualInteraction,
   type Interaction,
   type InteractionType,
   type MessageComponentInteraction,
+  type ModalSubmitInteraction,
 } from "effecord/model/interaction";
+import type { Embed, Message, MessageComponent } from "effecord/model/message";
+import type { UploadFile } from "effecord/rest";
+import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { AttachmentCache, type AttachmentFetchError } from "@/shared/cache";
+import { DiscordConstants } from "@/shared/constants";
+import {
+  DiscordClient,
+  type DiscordHttpError,
+  type ExtractedAttachment,
+  type WebhookExpiredError,
+} from "@/shared/discord";
+import { type DecompressionLimitError, Gzip, type GzipError } from "@/shared/gzip";
+import { GistConstants } from "@/commands/gist/constants";
+import { GistPayloads } from "@/commands/gist/payloads";
 
 export type NonPingInteraction = Exclude<
   Interaction,
   { readonly type: typeof InteractionType.enums.Ping }
 >;
 
-import type { Embed, Message, MessageComponent } from "effecord/model/message";
-import type { User } from "effecord/model/user";
-import type { UploadFile } from "effecord/rest";
-import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
-import { AttachmentCache, type AttachmentFetchError } from "@/shared/cache";
-import { DiscordConstants } from "@/shared/constants";
-import { DiscordClient, type DiscordHttpError, type ExtractedAttachment } from "@/shared/discord";
-import { type DecompressionLimitError, Gzip, type GzipError } from "@/shared/gzip";
-import { GistConstants } from "@/commands/gist/constants";
-import { GistPayloads } from "@/commands/gist/payloads";
-
 export class InteractionContextError extends Data.TaggedError("InteractionContextError")<{
   readonly reason: string;
 }> {}
-
-export interface InteractionActor {
-  readonly user: User;
-  readonly member: Option.Option<GuildMember>;
-}
 
 const nowUnixSec = (): number => Math.floor(Date.now() / 1000);
 
@@ -52,24 +51,8 @@ const formatErrorMessage = (err: FormattableError): string => {
   return String(err);
 };
 
-const extractActor = (
-  interaction: NonPingInteraction,
-): Effect.Effect<InteractionActor, InteractionContextError> => {
-  const memberOpt = Option.fromUndefinedOr(interaction.member);
-
-  const userOpt = Option.fromUndefinedOr(interaction.user).pipe(
-    Option.orElse(() => Option.flatMap(memberOpt, (member) => Option.fromUndefinedOr(member.user))),
-  );
-
-  return Option.match(userOpt, {
-    onNone: () =>
-      Effect.fail(new InteractionContextError({ reason: "Missing interaction user context" })),
-    onSome: (user) => Effect.succeed({ user, member: memberOpt }),
-  });
-};
-
 const extractChannelId = (
-  interaction: NonPingInteraction,
+  interaction: ContextualInteraction,
 ): Effect.Effect<string, InteractionContextError> =>
   Option.fromUndefinedOr(interaction.channelId).pipe(
     Option.orElse(() =>
@@ -83,7 +66,7 @@ const extractChannelId = (
   );
 
 const extractMessage = (
-  interaction: MessageComponentInteraction,
+  interaction: MessageComponentInteraction | ModalSubmitInteraction,
 ): Effect.Effect<Message, InteractionContextError> =>
   Option.fromUndefinedOr(interaction.message).pipe(
     Effect.fromOption,
@@ -138,6 +121,25 @@ const loadHistoryByMessageId = (
     fetcher: ctx.fetcher,
   }).pipe(Effect.flatMap((msg) => loadHistoryFromMessage(msg, ctx.fetcher)));
 
+const loadHistoryByWebhookToken = (
+  ctx: FeatureDispatchContext,
+  applicationId: string,
+  interactionToken: string,
+): Effect.Effect<
+  { readonly raw: Uint8Array; readonly gzipBytes: number },
+  | WebhookExpiredError
+  | DiscordHttpError
+  | Schema.SchemaError
+  | InteractionContextError
+  | AttachmentLoadError
+> =>
+  DiscordClient.getOriginalMessage({
+    apiBase: ctx.env.DISCORD_API_BASE,
+    applicationId,
+    interactionToken,
+    fetcher: ctx.fetcher,
+  }).pipe(Effect.flatMap((msg) => loadHistoryFromMessage(msg, ctx.fetcher)));
+
 const loadDraftFromMessage = (
   message: Message,
   fetcher?: typeof fetch,
@@ -158,6 +160,20 @@ const loadDraftFromMessage = (
       ),
   });
 
+const loadAnchorFromMessage = (
+  message: Message,
+  fetcher?: typeof fetch,
+): Effect.Effect<Uint8Array, InteractionContextError | AttachmentFetchError> =>
+  Option.match(DiscordClient.extractFileAttachment(message, GistConstants.ANCHOR_FILENAME), {
+    onNone: () =>
+      Effect.fail(
+        new InteractionContextError({
+          reason: "This view has expired or is missing its anchor attachment. Please reopen it.",
+        }),
+      ),
+    onSome: (att) => AttachmentCache.fetch(att.url, att.attachmentId, fetcher),
+  });
+
 const immediateEphemeralError = (heading: string, message: string): FeatureResponse =>
   FeatureResponse.Json({
     body: InteractionResponse.ephemeral({
@@ -176,7 +192,7 @@ const patchOriginalV2 = (
   components: ReadonlyArray<MessageComponent>,
   files?: ReadonlyArray<UploadFile>,
   clearAttachments: boolean = false,
-): Effect.Effect<void, Schema.SchemaError | DiscordHttpError> =>
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
   GistPayloads.encodeWebhookPatchV2(components, clearAttachments).pipe(
     Effect.flatMap((payloadJson) =>
       DiscordClient.editOriginalResponse({
@@ -198,7 +214,7 @@ const patchOriginalV1 = (
     readonly files: ReadonlyArray<UploadFile>;
   },
   clearAttachments: boolean = false,
-): Effect.Effect<void, Schema.SchemaError | DiscordHttpError> =>
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
   GistPayloads.encodeWebhookPatchV1(payload.embeds, clearAttachments).pipe(
     Effect.flatMap((payloadJson) =>
       DiscordClient.editOriginalResponse({
@@ -217,8 +233,58 @@ const patchOriginalError = (
   ctx: FeatureDispatchContext,
   heading: string,
   message: string,
-): Effect.Effect<void, Schema.SchemaError | DiscordHttpError> =>
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
   patchOriginalV2(
+    ctx,
+    GistPayloads.ephemeralNoticeComponents(heading, message, GistConstants.ACCENT_ERROR),
+  );
+
+const sendFollowupV2 = (
+  ctx: FeatureDispatchContext,
+  components: ReadonlyArray<MessageComponent>,
+  files?: ReadonlyArray<UploadFile>,
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
+  GistPayloads.encodeFollowupV2(components).pipe(
+    Effect.flatMap((payloadJson) =>
+      DiscordClient.sendFollowupMessage({
+        apiBase: ctx.env.DISCORD_API_BASE,
+        applicationId: ctx.env.DISCORD_APPLICATION_ID,
+        interactionToken: Redacted.value(ctx.interaction.token),
+        payloadJson,
+        files,
+        fetcher: ctx.fetcher,
+      }),
+    ),
+    Effect.asVoid,
+  );
+
+const sendFollowupV1 = (
+  ctx: FeatureDispatchContext,
+  payload: {
+    readonly embeds: ReadonlyArray<Embed>;
+    readonly files: ReadonlyArray<UploadFile>;
+  },
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
+  GistPayloads.encodeFollowupV1(payload.embeds).pipe(
+    Effect.flatMap((payloadJson) =>
+      DiscordClient.sendFollowupMessage({
+        apiBase: ctx.env.DISCORD_API_BASE,
+        applicationId: ctx.env.DISCORD_APPLICATION_ID,
+        interactionToken: Redacted.value(ctx.interaction.token),
+        payloadJson,
+        files: payload.files,
+        fetcher: ctx.fetcher,
+      }),
+    ),
+    Effect.asVoid,
+  );
+
+const sendFollowupError = (
+  ctx: FeatureDispatchContext,
+  heading: string,
+  message: string,
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
+  sendFollowupV2(
     ctx,
     GistPayloads.ephemeralNoticeComponents(heading, message, GistConstants.ACCENT_ERROR),
   );
@@ -247,19 +313,36 @@ const deferUpdate = <E extends FormattableError>(
     ),
   });
 
+const deferUpdateWithFollowup = <E extends FormattableError>(
+  ctx: FeatureDispatchContext,
+  work: Effect.Effect<void, E>,
+  errorHeading: string = "Gist Error",
+): FeatureResponse =>
+  FeatureResponse.Deferred({
+    ack: InteractionResponse.deferUpdate(),
+    followup: work.pipe(
+      Effect.catch((err) => sendFollowupError(ctx, errorHeading, formatErrorMessage(err))),
+    ),
+  });
+
 export const HandlerContext = {
   nowUnixSec,
   formatErrorMessage,
-  extractActor,
   extractChannelId,
   extractMessage,
   loadHistoryFromMessage,
   loadHistoryByMessageId,
+  loadHistoryByWebhookToken,
   loadDraftFromMessage,
+  loadAnchorFromMessage,
   immediateEphemeralError,
   patchOriginalV2,
   patchOriginalV1,
   patchOriginalError,
+  sendFollowupV2,
+  sendFollowupV1,
+  sendFollowupError,
   deferEphemeral,
   deferUpdate,
+  deferUpdateWithFollowup,
 } as const;

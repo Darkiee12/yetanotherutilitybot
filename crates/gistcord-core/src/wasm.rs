@@ -197,6 +197,7 @@ pub fn prepare_draft_impl(
         author_id,
         message: commit_message.clone(),
         content,
+        encrypted_anchor: req.encrypted_anchor,
     };
     let draft_bytes = DraftArchive::encode(&draft)?;
     let draft_hash = CommitHash::draft_hex7(&draft_bytes);
@@ -234,6 +235,7 @@ pub fn read_draft_for_modal_impl(draft_bytes: &[u8]) -> Result<WasmResponse, Cor
             author_id: draft.author_id.to_string(),
             message: draft.message.as_str().to_owned(),
             content: draft.content.as_str().to_owned(),
+            encrypted_anchor: draft.encrypted_anchor,
         },
     })
 }
@@ -444,6 +446,7 @@ fn prepare_revert_payload(
     target: &crate::codec::CommitHeader<'_>,
     ext: &str,
     author_id_raw: Option<&str>,
+    encrypted_anchor: Option<Vec<u8>>,
 ) -> Result<CommitInspectTuple, CoreError> {
     let snap = ReverseDelta::reconstruct_version(commits, target.version)?;
     let head_text = ReverseDelta::decode_keyframe(head.payload_bytes)?;
@@ -461,6 +464,7 @@ fn prepare_revert_payload(
         author_id,
         message: revert_msg.clone(),
         content: revert_content,
+        encrypted_anchor,
     };
     let bytes = DraftArchive::encode(&draft)?;
     let d_hash = CommitHash::draft_hex7(&bytes);
@@ -541,6 +545,7 @@ pub fn inspect_commit_impl(
             target,
             metadata.ext,
             req.author_id.as_deref(),
+            req.encrypted_anchor,
         )?,
     };
 

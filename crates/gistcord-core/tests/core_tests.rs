@@ -61,6 +61,7 @@ fn line_ending_normalization_and_noop_rejection() -> TestResult {
         author_id: "100001".to_owned(),
         message: Some("   ".to_owned()),
         content: "let a = 1;\r\nlet b = 2;\n".to_owned(),
+        encrypted_anchor: None,
     };
     let Err(err) = prepare_draft_impl(&history_bytes, &serde_json::to_string(&noop_req)?) else {
         return Err("noop must fail".into());
@@ -121,6 +122,7 @@ fn stale_base_hash_returns_conflict_preserving_unsaved_content() -> TestResult {
         author_id: "100001".to_owned(),
         message: Some("edit A".to_owned()),
         content: "line1\nline2 A\n".to_owned(),
+        encrypted_anchor: None,
     };
     let (alice_resp, alice_bytes) = prepare_draft_impl(&h1, &serde_json::to_string(&alice_req)?)?;
     let WasmResponse::DraftPrepared { data: alice_data } = alice_resp else {
@@ -132,6 +134,7 @@ fn stale_base_hash_returns_conflict_preserving_unsaved_content() -> TestResult {
         author_id: "100002".to_owned(),
         message: Some("edit B".to_owned()),
         content: "line1\nline2 B\n".to_owned(),
+        encrypted_anchor: None,
     };
     let (bob_resp, bob_bytes) = prepare_draft_impl(&h1, &serde_json::to_string(&bob_req)?)?;
     let WasmResponse::DraftPrepared { data: bob_data } = bob_resp else {
@@ -240,6 +243,7 @@ fn prepare_and_commit_v2() -> TestResult<Vec<u8>> {
         author_id: "100002".to_owned(),
         message: None,
         content: "{\n  \"a\": 2,\n  \"b\": 3\n}\n".to_owned(),
+        encrypted_anchor: None,
     };
     let (d1_resp, d1_bytes) = prepare_draft_impl(&h1, &serde_json::to_string(&d1_req)?)?;
     let WasmResponse::DraftPrepared { data: d1_data } = d1_resp else {
@@ -294,6 +298,7 @@ fn log_commit_inspect_revert_and_settings_flow() -> TestResult {
             version: 1,
             op: CommitInspectOp::PrepareRevert,
             author_id: Some("100001".to_owned()),
+            encrypted_anchor: None,
         })?,
     )?;
     let revert_draft = revert_draft_opt.ok_or("revert draft bytes")?;
@@ -473,6 +478,7 @@ proptest! {
         author_id in any::<u64>(),
         message in "[a-zA-Z0-9 _.-]{0,60}",
         content in "[a-zA-Z0-9 \n]{0,200}",
+        anchor in prop::option::of(prop::collection::vec(any::<u8>(), 0..256)),
     ) {
         let draft = DraftFile {
             base_hash: CommitHash::from_bytes(base_hash),
@@ -481,6 +487,7 @@ proptest! {
                 .map_err(|e| TestCaseError::fail(e.to_string()))?,
             content: GistContent::parse(&content)
                 .map_err(|e| TestCaseError::fail(e.to_string()))?,
+            encrypted_anchor: anchor,
         };
         let encoded = DraftArchive::encode(&draft)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
@@ -557,4 +564,63 @@ proptest! {
             prop_assert_eq!(b.hash, c.hash);
         }
     }
+}
+
+#[test]
+fn draft_v2_anchor_roundtrip_and_bounds_validation() -> TestResult {
+    let (_, h1) = make_initial_history("anchor", Some("txt"), "v1\n")?;
+    let head_resp = read_head_for_modal_impl(&h1)?;
+    let WasmResponse::HeadModal { data: head } = head_resp else {
+        return Err("expected HeadModal".into());
+    };
+
+    let anchor_bytes = vec![0xABu8; 48];
+    let req = PrepareDraftRequest {
+        base_hash: head.head_hash,
+        author_id: "100001".to_owned(),
+        message: Some("with anchor".to_owned()),
+        content: "v2\n".to_owned(),
+        encrypted_anchor: Some(anchor_bytes.clone()),
+    };
+    let (prep_resp, draft_bytes) = prepare_draft_impl(&h1, &serde_json::to_string(&req)?)?;
+    assert!(matches!(prep_resp, WasmResponse::DraftPrepared { .. }));
+
+    let modal_resp = read_draft_for_modal_impl(&draft_bytes)?;
+    let WasmResponse::DraftModal { data: modal } = modal_resp else {
+        return Err("expected DraftModal".into());
+    };
+    assert_eq!(modal.encrypted_anchor, Some(anchor_bytes));
+
+    let truncated = draft_bytes
+        .get(..draft_bytes.len().saturating_sub(5))
+        .ok_or("slice")?;
+    assert_eq!(
+        DraftArchive::decode(truncated),
+        Err(CoreError::UnexpectedEof)
+    );
+
+    let oversized_draft = DraftFile {
+        base_hash: CommitHash::from_bytes([1, 2, 3, 4]),
+        author_id: DiscordId::from_u64(100_001),
+        message: CommitMessage::parse_strict("oversized")?,
+        content: GistContent::parse("hello")?,
+        encrypted_anchor: Some(vec![0u8; 1025]),
+    };
+    assert!(matches!(
+        DraftArchive::encode(&oversized_draft),
+        Err(CoreError::AnchorTooLarge {
+            max: 1024,
+            actual: 1025
+        })
+    ));
+
+    let mut bad_flags = draft_bytes;
+    if let Some(flag_byte) = bad_flags.get_mut(5) {
+        *flag_byte = 0b0000_0010;
+    }
+    assert_eq!(
+        DraftArchive::decode(&bad_flags),
+        Err(CoreError::InvalidDraftFlags(2))
+    );
+    Ok(())
 }

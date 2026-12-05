@@ -9,6 +9,7 @@ worker/.wrangler/
 .wrangler/
 .dev.vars
 .dev.vars.*
+!.dev.vars.example
 dist/
 coverage/
 

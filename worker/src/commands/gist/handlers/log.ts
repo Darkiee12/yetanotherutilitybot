@@ -2,12 +2,14 @@ import { Effect, Match, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import { ComponentType } from "effecord/model/message";
 import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { AnchorToken } from "@/shared/anchor";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "@/commands/gist/constants";
 import type { LogCommitOp, PositiveVersion } from "@/commands/gist/domain";
-import { GistAuth } from "@/commands/gist/domain";
 import { GistPayloads } from "@/commands/gist/payloads";
+import { GistSurface } from "@/commands/gist/surface";
+import { GistTransport } from "@/commands/gist/transport";
 import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
@@ -15,22 +17,125 @@ const handleLogPageButton = (
   ctx: FeatureDispatchContext,
   interaction: MessageComponentInteraction,
   page: number,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
-    HandlerContext.deferEphemeral(
-      ctx,
-      Effect.gen(function* () {
-        const message = yield* HandlerContext.extractMessage(interaction);
-        const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
-        const log = yield* GistCore.inspectLog(raw, page, GistConstants.LOG_PAGE_SIZE);
-        yield* HandlerContext.patchOriginalV2(
+  originMsgIdOpt: Option.Option<string>,
+): Effect.Effect<FeatureResponse> => {
+  const transport = GistTransport.resolve(interaction, ctx.env.DISCORD_APPLICATION_ID);
+
+  return Effect.succeed(
+    Option.match(originMsgIdOpt, {
+      onNone: () =>
+        GistTransport.$match(transport, {
+          BotChannel: () =>
+            HandlerContext.deferEphemeral(
+              ctx,
+              Effect.gen(function* () {
+                const message = yield* HandlerContext.extractMessage(interaction);
+                const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
+                const log = yield* GistCore.inspectLog(raw, page, GistConstants.LOG_PAGE_SIZE);
+                yield* HandlerContext.patchOriginalV2(
+                  ctx,
+                  GistPayloads.logPageComponents(String(message.id), log, false),
+                );
+              }),
+              "Log Load Failed",
+            ),
+          WebhookAnchor: ({ rawToken }) =>
+            HandlerContext.deferUpdateWithFollowup(
+              ctx,
+              Effect.gen(function* () {
+                const surface = yield* GistSurface.resolve(interaction);
+                const message = yield* HandlerContext.extractMessage(interaction);
+                const originMsgId = String(message.id);
+                const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
+                const log = yield* GistCore.inspectLog(raw, page, GistConstants.LOG_PAGE_SIZE);
+
+                const encryptedAnchor = yield* AnchorToken.encrypt({
+                  secret: ctx.env.ANCHOR_TOKEN_SECRET,
+                  token: rawToken,
+                  originMsgId,
+                  authorId: GistSurface.userId(surface),
+                });
+
+                const anchorFile = DiscordClient.makeUploadFile(
+                  GistConstants.ANCHOR_FILENAME,
+                  encryptedAnchor,
+                );
+
+                yield* HandlerContext.sendFollowupV2(
+                  ctx,
+                  GistPayloads.logPageComponents(originMsgId, log, true),
+                  [anchorFile],
+                );
+              }),
+              "Log Load Failed",
+            ),
+        }),
+      onSome: (originMsgId) =>
+        HandlerContext.deferUpdate(
           ctx,
-          GistPayloads.logPageComponents(String(message.id), log),
-        );
-      }),
-      "Log Load Failed",
-    ),
+          Effect.gen(function* () {
+            const surface = yield* GistSurface.resolve(interaction);
+            const ephemeralMsg = yield* HandlerContext.extractMessage(interaction);
+
+            const { raw, anchorFileOpt } = yield* GistTransport.$match(transport, {
+              BotChannel: ({ channelId }) =>
+                HandlerContext.loadHistoryByMessageId(ctx, channelId, originMsgId).pipe(
+                  Effect.map((loaded) => ({
+                    raw: loaded.raw,
+                    anchorFileOpt: Option.none<ReturnType<typeof DiscordClient.makeUploadFile>>(),
+                  })),
+                ),
+              WebhookAnchor: ({ applicationId }) =>
+                Effect.gen(function* () {
+                  const anchorBytes = yield* HandlerContext.loadAnchorFromMessage(
+                    ephemeralMsg,
+                    ctx.fetcher,
+                  );
+
+                  const anchorToken = yield* AnchorToken.decrypt({
+                    secret: ctx.env.ANCHOR_TOKEN_SECRET,
+                    encryptedAnchor: anchorBytes,
+                    originMsgId,
+                    authorId: GistSurface.userId(surface),
+                  });
+
+                  const loaded = yield* HandlerContext.loadHistoryByWebhookToken(
+                    ctx,
+                    applicationId,
+                    anchorToken,
+                  );
+
+                  return {
+                    raw: loaded.raw,
+                    anchorFileOpt: Option.some(
+                      DiscordClient.makeUploadFile(GistConstants.ANCHOR_FILENAME, anchorBytes),
+                    ),
+                  };
+                }),
+            });
+
+            const log = yield* GistCore.inspectLog(raw, page, GistConstants.LOG_PAGE_SIZE);
+
+            yield* Option.match(anchorFileOpt, {
+              onNone: () =>
+                HandlerContext.patchOriginalV2(
+                  ctx,
+                  GistPayloads.logPageComponents(originMsgId, log, false),
+                ),
+              onSome: (anchorFile) =>
+                HandlerContext.patchOriginalV2(
+                  ctx,
+                  GistPayloads.logPageComponents(originMsgId, log, true),
+                  [anchorFile],
+                  true,
+                ),
+            });
+          }),
+          "Log Load Failed",
+        ),
+    }),
   );
+};
 
 const parseLogSelectValue = (
   raw: string,
@@ -57,8 +162,10 @@ const parseLogSelectValue = (
 const handleLogSelect = (
   ctx: FeatureDispatchContext,
   interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
+): Effect.Effect<FeatureResponse> => {
+  const transport = GistTransport.resolve(interaction, ctx.env.DISCORD_APPLICATION_ID);
+
+  return Effect.succeed(
     HandlerContext.deferEphemeral(
       ctx,
       Effect.gen(function* () {
@@ -79,28 +186,73 @@ const handleLogSelect = (
           return;
         }
 
-        const channelId = yield* HandlerContext.extractChannelId(interaction);
+        const { originMsgId, version } = selectedOpt.value;
+        const surface = yield* GistSurface.resolve(interaction);
 
-        const { raw } = yield* HandlerContext.loadHistoryByMessageId(
-          ctx,
-          channelId,
-          selectedOpt.value.originMsgId,
-        );
+        const { raw, anchorFileOpt } = yield* GistTransport.$match(transport, {
+          BotChannel: ({ channelId }) =>
+            HandlerContext.loadHistoryByMessageId(ctx, channelId, originMsgId).pipe(
+              Effect.map((loaded) => ({
+                raw: loaded.raw,
+                anchorFileOpt: Option.none<ReturnType<typeof DiscordClient.makeUploadFile>>(),
+              })),
+            ),
+          WebhookAnchor: ({ applicationId }) =>
+            Effect.gen(function* () {
+              const logMessage = yield* HandlerContext.extractMessage(interaction);
+
+              const anchorBytes = yield* HandlerContext.loadAnchorFromMessage(
+                logMessage,
+                ctx.fetcher,
+              );
+
+              const anchorToken = yield* AnchorToken.decrypt({
+                secret: ctx.env.ANCHOR_TOKEN_SECRET,
+                encryptedAnchor: anchorBytes,
+                originMsgId,
+                authorId: GistSurface.userId(surface),
+              });
+
+              const loaded = yield* HandlerContext.loadHistoryByWebhookToken(
+                ctx,
+                applicationId,
+                anchorToken,
+              );
+
+              return {
+                raw: loaded.raw,
+                anchorFileOpt: Option.some(
+                  DiscordClient.makeUploadFile(GistConstants.ANCHOR_FILENAME, anchorBytes),
+                ),
+              };
+            }),
+        });
 
         const inspected = yield* GistCore.inspectCommit(raw, {
-          version: selectedOpt.value.version,
+          version,
           op: "summary",
           authorId: Option.none(),
         });
 
-        yield* HandlerContext.patchOriginalV2(
-          ctx,
-          GistPayloads.commitInspectorComponents(selectedOpt.value.originMsgId, inspected.data),
-        );
+        yield* Option.match(anchorFileOpt, {
+          onNone: () =>
+            HandlerContext.patchOriginalV2(
+              ctx,
+              GistPayloads.commitInspectorComponents(originMsgId, inspected.data, false),
+            ),
+          onSome: (anchorFile) =>
+            HandlerContext.patchOriginalV2(
+              ctx,
+              GistPayloads.commitInspectorComponents(originMsgId, inspected.data, true),
+              [anchorFile],
+              true,
+            ),
+        });
       }),
       "Commit Inspection Failed",
     ),
   );
+};
 
 const handleLogActionButton = (
   ctx: FeatureDispatchContext,
@@ -108,20 +260,56 @@ const handleLogActionButton = (
   originMsgId: string,
   version: PositiveVersion,
   op: LogCommitOp,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
+): Effect.Effect<FeatureResponse> => {
+  const transport = GistTransport.resolve(interaction, ctx.env.DISCORD_APPLICATION_ID);
+
+  return Effect.succeed(
     HandlerContext.deferEphemeral(
       ctx,
       Effect.gen(function* () {
-        const actor = yield* HandlerContext.extractActor(interaction);
-        const channelId = yield* HandlerContext.extractChannelId(interaction);
-        const { raw } = yield* HandlerContext.loadHistoryByMessageId(ctx, channelId, originMsgId);
+        const surface = yield* GistSurface.resolve(interaction);
+        const authorId = GistSurface.userId(surface);
+
+        const { raw, anchorBytesOpt } = yield* GistTransport.$match(transport, {
+          BotChannel: ({ channelId }) =>
+            HandlerContext.loadHistoryByMessageId(ctx, channelId, originMsgId).pipe(
+              Effect.map((loaded) => ({
+                raw: loaded.raw,
+                anchorBytesOpt: Option.none<Uint8Array>(),
+              })),
+            ),
+          WebhookAnchor: ({ applicationId }) =>
+            Effect.gen(function* () {
+              const inspectorMsg = yield* HandlerContext.extractMessage(interaction);
+
+              const anchorBytes = yield* HandlerContext.loadAnchorFromMessage(
+                inspectorMsg,
+                ctx.fetcher,
+              );
+
+              const anchorToken = yield* AnchorToken.decrypt({
+                secret: ctx.env.ANCHOR_TOKEN_SECRET,
+                encryptedAnchor: anchorBytes,
+                originMsgId,
+                authorId,
+              });
+
+              const loaded = yield* HandlerContext.loadHistoryByWebhookToken(
+                ctx,
+                applicationId,
+                anchorToken,
+              );
+
+              return {
+                raw: loaded.raw,
+                anchorBytesOpt: Option.some(anchorBytes),
+              };
+            }),
+        });
 
         if (op === "rev") {
           const head = yield* GistCore.readHeadForModal(raw);
-          yield* GistAuth.authorizeEditor({
-            user: actor.user,
-            member: actor.member,
+          yield* GistSurface.canEdit(surface, {
             createdById: head.createdById,
             allowedEditors: head.allowedEditors,
             deadline: Option.fromNullishOr(head.deadline),
@@ -131,7 +319,8 @@ const handleLogActionButton = (
           const prepared = yield* GistCore.inspectCommit(raw, {
             version,
             op: "prepareRevert",
-            authorId: Option.some(String(actor.user.id)),
+            authorId: Option.some(authorId),
+            encryptedAnchor: anchorBytesOpt,
           });
 
           const draftInfo = Option.all({
@@ -207,6 +396,7 @@ const handleLogActionButton = (
       "Commit Action Failed",
     ),
   );
+};
 
 export const LogHandlers = {
   handleLogPageButton,

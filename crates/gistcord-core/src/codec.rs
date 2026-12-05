@@ -1,6 +1,7 @@
 use crate::constants::{
-    COMMIT_HASH_BYTES, FORMAT_VERSION, HAS_DEADLINE_NONE, HAS_DEADLINE_SOME, HEADER_FLAGS_DEFAULT,
-    MAGIC_DRAFT, MAGIC_HISTORY, MAX_ALLOWED_EDITORS, MAX_COMMITS, PAYLOAD_KIND_KEYFRAME,
+    COMMIT_HASH_BYTES, DRAFT_FLAG_HAS_ANCHOR, DRAFT_FORMAT_VERSION, FORMAT_VERSION,
+    HAS_DEADLINE_NONE, HAS_DEADLINE_SOME, HEADER_FLAGS_DEFAULT, MAGIC_DRAFT, MAGIC_HISTORY,
+    MAX_ALLOWED_EDITORS, MAX_COMMITS, MAX_ENCRYPTED_ANCHOR_BYTES, PAYLOAD_KIND_KEYFRAME,
     PAYLOAD_KIND_REVERSE_DELTA,
 };
 use crate::delta::ReverseDelta;
@@ -99,6 +100,7 @@ pub struct DraftFile {
     pub author_id: DiscordId,
     pub message: CommitMessage,
     pub content: GistContent,
+    pub encrypted_anchor: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -636,15 +638,38 @@ impl DraftArchive {
     ///
     /// Returns [`CoreError`] if validation or decoding fails.
     pub fn encode(draft: &DraftFile) -> Result<Vec<u8>, CoreError> {
+        let anchor_extra = match draft.encrypted_anchor.as_ref() {
+            Some(anchor) => {
+                if anchor.len() > MAX_ENCRYPTED_ANCHOR_BYTES {
+                    return Err(CoreError::AnchorTooLarge {
+                        max: MAX_ENCRYPTED_ANCHOR_BYTES,
+                        actual: anchor.len(),
+                    });
+                }
+                2 + anchor.len()
+            }
+            None => 0,
+        };
+        let flags = if draft.encrypted_anchor.is_some() {
+            DRAFT_FLAG_HAS_ANCHOR
+        } else {
+            HEADER_FLAGS_DEFAULT
+        };
         let mut writer = ByteWriter::with_capacity(
-            32 + draft.message.as_str().len() + draft.content.as_bytes().len(),
+            32 + draft.message.as_str().len() + draft.content.as_bytes().len() + anchor_extra,
         );
         writer.write_bytes(&MAGIC_DRAFT);
-        writer.write_u8(FORMAT_VERSION);
+        writer.write_u8(DRAFT_FORMAT_VERSION);
+        writer.write_u8(flags);
         writer.write_bytes(&draft.base_hash.as_bytes());
         writer.write_u64(draft.author_id.as_u64());
         writer.write_str(draft.message.as_str())?;
         writer.write_str(draft.content.as_str())?;
+        if let Some(anchor) = draft.encrypted_anchor.as_ref() {
+            let anchor_len = u16::try_from(anchor.len()).map_err(|_| CoreError::LengthOverflow)?;
+            writer.write_u16(anchor_len);
+            writer.write_bytes(anchor);
+        }
         Ok(writer.into_vec())
     }
 
@@ -658,13 +683,29 @@ impl DraftArchive {
             return Err(CoreError::InvalidMagic);
         }
         let format_version = reader.read_u8()?;
-        if format_version != FORMAT_VERSION {
+        if format_version != DRAFT_FORMAT_VERSION {
             return Err(CoreError::UnsupportedVersion(format_version));
+        }
+        let flags = reader.read_u8()?;
+        if flags & !DRAFT_FLAG_HAS_ANCHOR != 0 {
+            return Err(CoreError::InvalidDraftFlags(flags));
         }
         let base_hash = CommitHash::from_bytes(reader.read_array::<COMMIT_HASH_BYTES>()?);
         let author_id = DiscordId::from_u64(reader.read_u64()?);
         let message = CommitMessage::parse_strict(reader.read_str()?)?;
         let content = GistContent::parse(reader.read_str()?)?;
+        let encrypted_anchor = if flags & DRAFT_FLAG_HAS_ANCHOR != 0 {
+            let anchor_len = usize::from(reader.read_u16()?);
+            if anchor_len > MAX_ENCRYPTED_ANCHOR_BYTES {
+                return Err(CoreError::AnchorTooLarge {
+                    max: MAX_ENCRYPTED_ANCHOR_BYTES,
+                    actual: anchor_len,
+                });
+            }
+            Some(reader.read_bytes(anchor_len)?.to_vec())
+        } else {
+            None
+        };
         if reader.remaining() != 0 {
             return Err(CoreError::CorruptDelta(
                 "trailing bytes in draft".to_owned(),
@@ -675,6 +716,7 @@ impl DraftArchive {
             author_id,
             message,
             content,
+            encrypted_anchor,
         })
     }
 }

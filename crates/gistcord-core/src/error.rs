@@ -56,6 +56,10 @@ pub enum CoreError {
     InvalidSnowflake(String),
     #[error("invalid request json: {0}")]
     InvalidJson(String),
+    #[error("encrypted anchor exceeds {max} bytes (got {actual})")]
+    AnchorTooLarge { max: usize, actual: usize },
+    #[error("invalid draft header flags: {0}")]
+    InvalidDraftFlags(u8),
 }
 
 impl From<serde_json::Error> for CoreError {
@@ -91,6 +95,8 @@ impl CoreError {
             Self::EmptyHistory => "emptyHistory",
             Self::InvalidSnowflake(_) => "invalidSnowflake",
             Self::InvalidJson(_) => "invalidJson",
+            Self::AnchorTooLarge { .. } => "anchorTooLarge",
+            Self::InvalidDraftFlags(_) => "invalidDraftFlags",
         }
     }
 }

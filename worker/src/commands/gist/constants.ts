@@ -5,6 +5,7 @@ export const GistConstants = {
   MAX_CUSTOM_ID_LEN: 100,
   HISTORY_FILENAME: "history.gistcord",
   DRAFT_FILENAME: "draft.gistcord",
+  ANCHOR_FILENAME: "anchor.gistcord",
   DEFAULT_EXT: "txt",
   MAX_TITLE_CHARS: 100,
   MAX_EXT_CHARS: 12,
@@ -26,6 +27,8 @@ export const GistConstants = {
   MODAL_FIELD_DEADLINE: "deadline",
   MODAL_FIELD_CONTENT: "content",
   MODAL_FIELD_MESSAGE: "message",
+  DM_EDITORS_EVERYONE: "everyone",
+  DM_EDITORS_ONLY_ME: "only_me",
   DEADLINE_DURATIONS_SEC: {
     unlimited: 0,
     "1h": 3600,

@@ -13,6 +13,10 @@ export const ParsedCustomIdSchema = Schema.Union([
     originMsgId: Schema.String,
     baseHash: CommitHash,
   }),
+  Schema.TaggedStruct("EditAgainModal", {
+    originMsgId: Schema.String,
+    baseHash: CommitHash,
+  }),
   Schema.TaggedStruct("EditAgain", {
     originMsgId: Schema.String,
     baseHash: CommitHash,
@@ -30,6 +34,7 @@ export const ParsedCustomIdSchema = Schema.Union([
   }),
   Schema.TaggedStruct("LogPage", {
     page: Schema.Int,
+    originMsgId: Schema.NullOr(Schema.String),
   }),
   Schema.TaggedStruct("LogSelect", {}),
   Schema.TaggedStruct("LogAction", {
@@ -111,6 +116,14 @@ const parse = (raw: string): Option.Option<ParsedCustomId> => {
       return Option.none();
     }
 
+    case "edrm":
+      return parts.length === 3
+        ? Option.all({
+            originMsgId: Option.fromUndefinedOr(parts[1]).pipe(Option.filter(isSnowflake)),
+            baseHash: Option.fromUndefinedOr(parts[2]).pipe(Option.flatMap(parseHash7)),
+          }).pipe(Option.map((fields) => ParsedCustomId.EditAgainModal(fields)))
+        : Option.none();
+
     case "edr":
     case "dif":
     case "cmt": {
@@ -137,12 +150,21 @@ const parse = (raw: string): Option.Option<ParsedCustomId> => {
     }
 
     case "log":
-      return parts.length === 2
-        ? Option.fromUndefinedOr(parts[1]).pipe(
-            Option.flatMap(parseNonNegativeInt),
-            Option.map((page) => ParsedCustomId.LogPage({ page })),
-          )
-        : Option.none();
+      if (parts.length === 2) {
+        return Option.fromUndefinedOr(parts[1]).pipe(
+          Option.flatMap(parseNonNegativeInt),
+          Option.map((page) => ParsedCustomId.LogPage({ page, originMsgId: null })),
+        );
+      }
+
+      if (parts.length === 3) {
+        return Option.all({
+          originMsgId: Option.fromUndefinedOr(parts[1]).pipe(Option.filter(isSnowflake)),
+          page: Option.fromUndefinedOr(parts[2]).pipe(Option.flatMap(parseNonNegativeInt)),
+        }).pipe(Option.map((fields) => ParsedCustomId.LogPage(fields)));
+      }
+
+      return Option.none();
     case "logsel":
       return parts.length === 1 ? Option.some(ParsedCustomId.LogSelect()) : Option.none();
     case "logact":
@@ -179,13 +201,19 @@ export const CustomId = {
   encodeUpdateButton: (): string => `${GistConstants.CUSTOM_ID_PREFIX}upd`,
   encodeUpdateModal: (originMsgId: string, baseHash: string): string =>
     `${GistConstants.CUSTOM_ID_PREFIX}upd:${originMsgId}:${baseHash}`,
+  encodeEditAgainModal: (originMsgId: string, baseHash: string): string =>
+    `${GistConstants.CUSTOM_ID_PREFIX}edrm:${originMsgId}:${baseHash}`,
   encodeEditAgain: (originMsgId: string, baseHash: string, draftHash: string): string =>
     `${GistConstants.CUSTOM_ID_PREFIX}edr:${originMsgId}:${baseHash}:${draftHash}`,
   encodeDiff: (originMsgId: string, baseHash: string, draftHash: string): string =>
     `${GistConstants.CUSTOM_ID_PREFIX}dif:${originMsgId}:${baseHash}:${draftHash}`,
   encodeCommit: (originMsgId: string, baseHash: string, draftHash: string): string =>
     `${GistConstants.CUSTOM_ID_PREFIX}cmt:${originMsgId}:${baseHash}:${draftHash}`,
-  encodeLogPage: (page: number): string => `${GistConstants.CUSTOM_ID_PREFIX}log:${page}`,
+  encodeLogPage: (page: number, originMsgId?: string): string =>
+    Option.match(Option.fromUndefinedOr(originMsgId), {
+      onNone: () => `${GistConstants.CUSTOM_ID_PREFIX}log:${page}`,
+      onSome: (id) => `${GistConstants.CUSTOM_ID_PREFIX}log:${id}:${page}`,
+    }),
   encodeLogSelect: (): string => `${GistConstants.CUSTOM_ID_PREFIX}logsel`,
   encodeLogAction: (originMsgId: string, version: number, op: LogCommitOp): string =>
     `${GistConstants.CUSTOM_ID_PREFIX}logact:${originMsgId}:${version}:${op}`,

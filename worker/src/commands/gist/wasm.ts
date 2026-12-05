@@ -85,6 +85,7 @@ export const DraftModalSchema = Schema.Struct({
   authorId: Schema.String,
   message: Schema.String,
   content: Schema.String,
+  encryptedAnchor: Schema.optionalKey(Schema.Array(Schema.Finite)),
 });
 
 export type DraftModal = typeof DraftModalSchema.Type;
@@ -358,6 +359,7 @@ const prepareDraft = (
     readonly authorId: string;
     readonly message: Option.Option<string>;
     readonly content: string;
+    readonly encryptedAnchor?: Option.Option<Uint8Array>;
   },
 ): Effect.Effect<
   { readonly data: PrepareDraftResult; readonly draftBytes: Uint8Array },
@@ -371,6 +373,10 @@ const prepareDraft = (
         authorId: req.authorId,
         message: Option.getOrNull(req.message),
         content: req.content,
+        encryptedAnchor: Option.match(Option.flatten(Option.fromUndefinedOr(req.encryptedAnchor)), {
+          onNone: () => null,
+          onSome: (bytes) => Array.from(bytes),
+        }),
       }),
     ),
   ).pipe(
@@ -509,6 +515,7 @@ const inspectCommit = (
     readonly version: number;
     readonly op: "summary" | "snapshot" | "diffPrev" | "diffHead" | "prepareRevert";
     readonly authorId: Option.Option<string>;
+    readonly encryptedAnchor?: Option.Option<Uint8Array>;
   },
 ): Effect.Effect<
   { readonly data: CommitInspect; readonly draftBytes: Option.Option<Uint8Array> },
@@ -521,6 +528,10 @@ const inspectCommit = (
         version: req.version,
         op: req.op,
         authorId: Option.getOrNull(req.authorId),
+        encryptedAnchor: Option.match(Option.flatten(Option.fromUndefinedOr(req.encryptedAnchor)), {
+          onNone: () => null,
+          onSome: (bytes) => Array.from(bytes),
+        }),
       }),
     ),
   ).pipe(

@@ -64,6 +64,7 @@ fn build_fixture() -> Result<BenchFixture, Box<dyn std::error::Error>> {
         author_id: "100001".to_owned(),
         message: Some("commit 500".to_owned()),
         content: "const line_0 = 500;\nconst added = true;\n".to_owned(),
+        encrypted_anchor: None,
     };
     let (draft_resp, draft_bytes) =
         prepare_draft_impl(&history_bytes, &serde_json::to_string(&draft_req)?)?;
