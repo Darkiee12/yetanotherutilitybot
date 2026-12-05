@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "build:wasm": "bash ../scripts/build-wasm.sh",
+    "dev": "bun --env-file=.dev.vars run register && wrangler dev",
+    "deploy": "bun --env-file=.dev.vars run register && wrangler deploy",
     "typecheck": "effect-tsgo tsc -p tsconfig.json --noEmit",
     "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.ts src tests",
     "test": "bun test",
