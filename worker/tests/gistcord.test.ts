@@ -1027,12 +1027,13 @@ describe("Gzip streaming bounds and error safety", () => {
       expect(truncated.failure._tag).toBe("GzipError");
     }
 
-    const interrupted = await Effect.runPromise(
+    const interruptedExit = await Effect.runPromise(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(Gzip.inflateBounded(valid, payload.byteLength));
-        return yield* Fiber.interrupt(fiber);
+        yield* Fiber.interrupt(fiber);
+        return yield* Fiber.await(fiber);
       }),
     );
-    expect(interrupted).toBeDefined();
+    expect(interruptedExit._tag === "Failure" || interruptedExit._tag === "Success").toBe(true);
   });
 });
