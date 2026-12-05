@@ -55,29 +55,29 @@ impl Renderer {
         head: &CommitHeader<'_>,
         commit_count: u32,
         head_content: &str,
+        now_unix: i64,
     ) -> Result<CardRenderDto, CoreError> {
         let mut hex_buf = [0u8; COMMIT_HASH_HEX_LEN];
         let hash_str = head.hash.to_hex7_str(&mut hex_buf);
+        let is_read_only = metadata
+            .deadline
+            .is_some_and(|deadline| now_unix > deadline);
 
-        let mut header_text = String::with_capacity(320);
-        let _ = writeln!(header_text, "# {} (`{}`)", metadata.title, metadata.ext);
+        let mut header_text = String::with_capacity(256);
+        let _ = writeln!(header_text, "**{}** (`{}`)", metadata.title, metadata.ext);
         let _ = writeln!(
             header_text,
-            "Created by: <@{0}> `{1}@{0}`",
-            metadata.created_by_id.as_u64(),
-            metadata.created_by_name
-        );
-        let _ = writeln!(
-            header_text,
-            "Last Updated by: <@{0}> `{1}@{0}` at <t:{2}:F>",
+            "-# <@{}>: {}",
             head.author_id.as_u64(),
-            head.author_name,
-            head.timestamp
+            head.message
         );
-        let _ = writeln!(header_text, "Commit Message: {}", head.message);
-        let _ = write!(header_text, "**v{}** · `{hash_str}`", head.version.get());
+        let _ = write!(header_text, "-# **v{}** · `{hash_str}`", head.version.get());
         if let Some(deadline) = metadata.deadline {
-            let _ = write!(header_text, "\nEdit Deadline: <t:{deadline}:R>");
+            if is_read_only {
+                header_text.push_str(" · Read-only");
+            } else {
+                let _ = write!(header_text, " · Locks <t:{deadline}:R>");
+            }
         }
 
         let body_text = Self::format_body(metadata.ext, head_content);
@@ -98,6 +98,7 @@ impl Renderer {
             updated_at: head.timestamp,
             commit_message: head.message.to_owned(),
             deadline: metadata.deadline,
+            is_read_only,
             allowed_editors: metadata.allowed_editors.to_dtos(),
             commit_count,
         })

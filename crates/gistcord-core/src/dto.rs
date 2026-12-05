@@ -31,6 +31,7 @@ pub struct CardRenderDto {
     pub updated_at: i64,
     pub commit_message: String,
     pub deadline: Option<i64>,
+    pub is_read_only: bool,
     pub allowed_editors: Vec<PrincipalDto>,
     pub commit_count: u32,
 }
@@ -118,6 +119,14 @@ pub struct UpdateSettingsRequest {
     pub ext: Option<String>,
     pub deadline: Option<i64>,
     pub allowed_editors: Vec<PrincipalDto>,
+    #[serde(default)]
+    pub now_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderPublicCardRequest {
+    pub now_unix: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

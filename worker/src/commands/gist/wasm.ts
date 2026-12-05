@@ -12,6 +12,7 @@ import {
   prepare_draft,
   read_draft_for_modal,
   read_head_for_modal,
+  render_public_card,
   update_settings,
 } from "./pkg/gistcord_core";
 import wasmModule from "./pkg/gistcord_core_bg.wasm";
@@ -42,6 +43,7 @@ export const CardRenderSchema = Schema.Struct({
   updatedAt: Schema.Finite,
   commitMessage: Schema.String,
   deadline: Schema.NullOr(Schema.Finite),
+  isReadOnly: Schema.Boolean,
   allowedEditors: Schema.Array(PrincipalSchema),
   commitCount: Schema.Finite,
 });
@@ -450,6 +452,7 @@ const updateSettings = (
     readonly ext: Option.Option<string>;
     readonly deadline: Option.Option<number>;
     readonly allowedEditors: ReadonlyArray<{ readonly kind: "user" | "role"; readonly id: string }>;
+    readonly nowUnix: number;
   },
 ): Effect.Effect<
   { readonly card: CardRender; readonly historyBytes: Uint8Array },
@@ -463,12 +466,25 @@ const updateSettings = (
         ext: Option.getOrNull(req.ext),
         deadline: Option.getOrNull(req.deadline),
         allowedEditors: req.allowedEditors,
+        nowUnix: req.nowUnix,
       }),
     ),
   ).pipe(
     Effect.flatMap(({ envelope, binary }) =>
       envelope.kind === "card"
         ? Effect.succeed({ card: envelope.card, historyBytes: binary })
+        : Effect.fail(new WasmDecodeError({ reason: `Unexpected kind: ${envelope.kind}` })),
+    ),
+  );
+
+const renderPublicCard = (
+  historyBytes: Uint8Array,
+  nowUnix: number,
+): Effect.Effect<CardRender, WasmCoreError | WasmDecodeError> =>
+  invoke(() => render_public_card(historyBytes, JSON.stringify({ nowUnix }))).pipe(
+    Effect.flatMap(({ envelope }) =>
+      envelope.kind === "card"
+        ? Effect.succeed(envelope.card)
         : Effect.fail(new WasmDecodeError({ reason: `Unexpected kind: ${envelope.kind}` })),
     ),
   );
@@ -576,6 +592,7 @@ export const GistCore = {
   readDraftForModal,
   commitDraft,
   updateSettings,
+  renderPublicCard,
   inspectDiff,
   inspectAdvanceView,
   inspectLog,

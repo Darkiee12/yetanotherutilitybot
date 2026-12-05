@@ -12,6 +12,7 @@ export const inspect_metadata: (a: number, b: number, c: number, d: number, e: n
 export const prepare_draft: (a: number, b: number, c: number, d: number, e: number) => void;
 export const read_draft_for_modal: (a: number, b: number, c: number) => void;
 export const read_head_for_modal: (a: number, b: number, c: number) => void;
+export const render_public_card: (a: number, b: number, c: number, d: number, e: number) => void;
 export const update_settings: (a: number, b: number, c: number, d: number, e: number) => void;
 export const __wbindgen_externrefs: WebAssembly.Table;
 export const __wbindgen_add_to_stack_pointer: (a: number) => number;

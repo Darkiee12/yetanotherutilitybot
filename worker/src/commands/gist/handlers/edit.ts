@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate } from "effect";
+import { Effect, Option, Predicate, Redacted } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
   MessageComponentInteraction,
@@ -25,12 +25,43 @@ const handleUpdateButton = (
     const message = yield* HandlerContext.extractMessage(interaction);
     const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
     const head = yield* GistCore.readHeadForModal(raw);
+    const nowUnixSec = HandlerContext.nowUnixSec();
+    const deadlineOpt = Option.fromNullishOr(head.deadline);
+
+    if (Option.exists(deadlineOpt, (deadline) => nowUnixSec > deadline)) {
+      const readOnlyCard = yield* GistCore.renderPublicCard(raw, nowUnixSec);
+
+      return HandlerContext.deferUpdateWithFollowup(
+        ctx,
+        Effect.gen(function* () {
+          const payloadJson = yield* GistPayloads.encodePublicCardInPlacePatchJson(readOnlyCard);
+
+          yield* DiscordClient.editOriginalResponse({
+            apiBase: ctx.env.DISCORD_API_BASE,
+            applicationId: ctx.env.DISCORD_APPLICATION_ID,
+            interactionToken: Redacted.value(ctx.interaction.token),
+            payloadJson,
+            fetcher: ctx.fetcher,
+          });
+
+          yield* HandlerContext.sendFollowupV2(
+            ctx,
+            GistPayloads.ephemeralNoticeComponents(
+              "Edit Deadline Passed",
+              "The edit deadline for this gist has passed. This gist is now read-only; the creator or a moderator can extend or remove the deadline in Setting.",
+              GistConstants.ACCENT_WARNING,
+            ),
+          );
+        }),
+        "Read-Only Update Failed",
+      );
+    }
 
     yield* GistSurface.canEdit(surface, {
       createdById: head.createdById,
       allowedEditors: head.allowedEditors,
-      deadline: Option.fromNullishOr(head.deadline),
-      nowUnixSec: HandlerContext.nowUnixSec(),
+      deadline: deadlineOpt,
+      nowUnixSec,
     });
 
     return FeatureResponse.Json({
