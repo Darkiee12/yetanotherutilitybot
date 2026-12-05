@@ -7,7 +7,7 @@ import {
 } from "effecord/model/interaction";
 import { CreateInteractionResponseBody } from "effecord/rest";
 import type { WorkerEnv } from "./env";
-import type { FeatureModule, FeatureRegistryInstance, FeatureResponse } from "./registry";
+import { type FeatureModule, type FeatureRegistryInstance, FeatureResponse } from "./registry";
 import { DiscordConstants } from "./shared/constants";
 import { DiscordClient } from "./shared/discord";
 
@@ -49,8 +49,7 @@ const serializeFeatureResponse = (
   result: FeatureResponse,
   executionCtx: Option.Option<RouterExecutionContext>,
 ): Effect.Effect<Response, Schema.SchemaError> =>
-  Match.value(result).pipe(
-    Match.tagsExhaustive({
+  FeatureResponse.$match(result, {
       Json: ({ body }) =>
         encodeResponseBodyJson(body).pipe(
           Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
@@ -80,8 +79,7 @@ const serializeFeatureResponse = (
           ),
           Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
         ),
-    }),
-  );
+  });
 
 const dispatchInteraction = (
   registry: FeatureRegistryInstance,

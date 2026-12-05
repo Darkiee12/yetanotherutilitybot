@@ -366,9 +366,17 @@ const readDraftForModal = (
     ),
   );
 
-export type CommitOutcome =
-  | { readonly _tag: "Committed"; readonly card: CardRender; readonly historyBytes: Uint8Array }
-  | { readonly _tag: "StaleConflict"; readonly conflict: StaleConflict };
+export type CommitOutcome = Data.TaggedEnum<{
+  readonly Committed: {
+    readonly card: CardRender;
+    readonly historyBytes: Uint8Array;
+  };
+  readonly StaleConflict: {
+    readonly conflict: StaleConflict;
+  };
+}>;
+
+export const CommitOutcome = Data.taggedEnum<CommitOutcome>();
 
 const commitDraft = (
   historyBytes: Uint8Array,
@@ -383,17 +391,19 @@ const commitDraft = (
   invoke(() => commit_draft(historyBytes, draftBytes, JSON.stringify(req))).pipe(
     Effect.flatMap(({ envelope, binary }) => {
       if (envelope.kind === "card") {
-        return Effect.succeed<CommitOutcome>({
-          _tag: "Committed",
-          card: envelope.card,
-          historyBytes: binary,
-        });
+        return Effect.succeed(
+          CommitOutcome.Committed({
+            card: envelope.card,
+            historyBytes: binary,
+          }),
+        );
       }
       if (envelope.kind === "staleConflict") {
-        return Effect.succeed<CommitOutcome>({
-          _tag: "StaleConflict",
-          conflict: envelope,
-        });
+        return Effect.succeed(
+          CommitOutcome.StaleConflict({
+            conflict: envelope,
+          }),
+        );
       }
       return Effect.fail(new WasmDecodeError({ reason: `Unexpected kind: ${envelope.kind}` }));
     }),

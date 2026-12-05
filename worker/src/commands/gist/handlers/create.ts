@@ -4,7 +4,7 @@ import type {
   ApplicationCommandInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
+import { type FeatureDispatchContext, FeatureResponse } from "../../../registry";
 import { DiscordClient } from "../../../shared/discord";
 import { Gzip } from "../../../shared/gzip";
 import { GistConstants } from "../constants";
@@ -20,10 +20,10 @@ const handleNewCommand = (
     Effect.match({
       onFailure: (err) =>
         HandlerContext.immediateEphemeralError("Missing Bot Permissions", err.reason),
-      onSuccess: () => ({
-        _tag: "Json" as const,
-        body: GistPayloads.newModal(),
-      }),
+      onSuccess: () =>
+        FeatureResponse.Json({
+          body: GistPayloads.newModal(),
+        }),
     }),
   );
 
@@ -77,11 +77,10 @@ const handleNewModalSubmit = (
     const compressed = yield* Gzip.compress(created.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    return {
-      _tag: "Multipart" as const,
+    return FeatureResponse.Multipart({
       body: GistPayloads.publicCardReplyBody(created.card),
       files: [upload],
-    };
+    });
   }).pipe(
     Effect.catch((err) =>
       Effect.succeed(

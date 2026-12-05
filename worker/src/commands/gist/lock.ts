@@ -7,7 +7,7 @@ import { Gzip } from "../../shared/gzip";
 import { GistConstants } from "./constants";
 import { PrincipalSchema } from "./domain";
 import { GistPayloads } from "./payloads";
-import { CardRenderSchema, GistCore, StaleConflictSchema } from "./wasm";
+import { CardRenderSchema, CommitOutcome, GistCore, StaleConflictSchema } from "./wasm";
 
 export const LockCommitRequestSchema = Schema.Struct({
   channelId: Schema.String,
@@ -163,27 +163,25 @@ const executeCommitLocked = (
       expectedDraftHash: req.expectedDraftHash,
     });
 
-    return yield* Match.value(outcome).pipe(
-      Match.tagsExhaustive({
-        StaleConflict: ({ conflict }) =>
-          Effect.succeed<LockResponse>({ _tag: "StaleConflict", conflict }),
-        Committed: ({ card, historyBytes }) =>
-          Effect.gen(function* () {
-            const compressed = yield* Gzip.compress(historyBytes);
-            const payloadJson = yield* GistPayloads.encodePublicCardPatchJson(card);
-            yield* DiscordClient.patchMessageMultipart({
-              apiBase: env.DISCORD_API_BASE,
-              botToken: env.DISCORD_BOT_TOKEN,
-              channelId: req.channelId,
-              messageId: req.originMsgId,
-              payloadJson,
-              files: [DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed)],
-              fetcher,
-            });
-            return { _tag: "Committed" as const, card };
-          }),
-      }),
-    );
+    return yield* CommitOutcome.$match(outcome, {
+      StaleConflict: ({ conflict }) =>
+        Effect.succeed<LockResponse>({ _tag: "StaleConflict", conflict }),
+      Committed: ({ card, historyBytes }) =>
+        Effect.gen(function* () {
+          const compressed = yield* Gzip.compress(historyBytes);
+          const payloadJson = yield* GistPayloads.encodePublicCardPatchJson(card);
+          yield* DiscordClient.patchMessageMultipart({
+            apiBase: env.DISCORD_API_BASE,
+            botToken: env.DISCORD_BOT_TOKEN,
+            channelId: req.channelId,
+            messageId: req.originMsgId,
+            payloadJson,
+            files: [DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed)],
+            fetcher,
+          });
+          return { _tag: "Committed" as const, card };
+        }),
+    });
   }).pipe(
     Effect.catch((err) =>
       Effect.succeed<LockResponse>({

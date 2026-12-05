@@ -4,7 +4,7 @@ import type {
   MessageComponentInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
+import { type FeatureDispatchContext, FeatureResponse } from "../../../registry";
 import { DiscordClient } from "../../../shared/discord";
 import { Gzip } from "../../../shared/gzip";
 import { GistConstants } from "../constants";
@@ -33,8 +33,7 @@ const handleUpdateButton = (
       nowUnixSec: HandlerContext.nowUnixSec(),
     });
 
-    return {
-      _tag: "Json" as const,
+    return FeatureResponse.Json({
       body: GistPayloads.updateModal({
         originMsgId: String(message.id),
         baseHash: head.headHash,
@@ -42,7 +41,7 @@ const handleUpdateButton = (
         content: head.content,
         defaultMessage: head.defaultCommitMessage,
       }),
-    };
+    });
   }).pipe(
     Effect.catch((err) => {
       const msg =
@@ -128,8 +127,7 @@ const handleEditAgainButton = (
       );
     }
 
-    return {
-      _tag: "Json" as const,
+    return FeatureResponse.Json({
       body: GistPayloads.updateModal({
         originMsgId,
         baseHash,
@@ -137,7 +135,7 @@ const handleEditAgainButton = (
         content: draft.content,
         defaultMessage: draft.message,
       }),
-    };
+    });
   }).pipe(
     Effect.catch((err) =>
       Effect.succeed(

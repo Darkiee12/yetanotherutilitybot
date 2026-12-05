@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Option } from "effect";
+import { Array as Arr, Data, Effect, Option } from "effect";
 import type { Interaction } from "effecord/model/interaction";
 import type { CreateApplicationCommandBody, CreateInteractionResponseBody } from "effecord/rest";
 import type { WorkerEnv } from "./env";
@@ -10,21 +10,21 @@ export interface FeatureDispatchContext {
   readonly fetcher?: typeof fetch;
 }
 
-export type FeatureResponse =
-  | {
-      readonly _tag: "Json";
-      readonly body: CreateInteractionResponseBody;
-    }
-  | {
-      readonly _tag: "Multipart";
-      readonly body: CreateInteractionResponseBody;
-      readonly files: ReadonlyArray<UploadFile>;
-    }
-  | {
-      readonly _tag: "Deferred";
-      readonly ack: CreateInteractionResponseBody;
-      readonly followup: Effect.Effect<void, unknown>;
-    };
+export type FeatureResponse = Data.TaggedEnum<{
+  readonly Json: {
+    readonly body: CreateInteractionResponseBody;
+  };
+  readonly Multipart: {
+    readonly body: CreateInteractionResponseBody;
+    readonly files: ReadonlyArray<UploadFile>;
+  };
+  readonly Deferred: {
+    readonly ack: CreateInteractionResponseBody;
+    readonly followup: Effect.Effect<void, unknown>;
+  };
+}>;
+
+export const FeatureResponse = Data.taggedEnum<FeatureResponse>();
 
 export interface FeatureModule {
   readonly name: string;

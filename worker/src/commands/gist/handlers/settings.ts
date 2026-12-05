@@ -4,7 +4,7 @@ import type {
   MessageComponentInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
+import { type FeatureDispatchContext, FeatureResponse } from "../../../registry";
 import { DiscordConstants } from "../../../shared/constants";
 import { DiscordClient } from "../../../shared/discord";
 import { GistConstants } from "../constants";
@@ -30,10 +30,9 @@ const handleSettingButton = (
       createdById: head.createdById,
     });
 
-    return {
-      _tag: "Json" as const,
+    return FeatureResponse.Json({
       body: GistPayloads.settingsModal(String(message.id), head),
-    };
+    });
   }).pipe(
     Effect.catch((err) => {
       const msg =

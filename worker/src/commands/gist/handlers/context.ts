@@ -10,7 +10,7 @@ export type NonPingInteraction = Exclude<
 import type { Embed, Message, MessageComponent } from "effecord/model/message";
 import type { User } from "effecord/model/user";
 import type { UploadFile } from "effecord/rest";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
+import { type FeatureDispatchContext, FeatureResponse } from "../../../registry";
 import { AttachmentCache } from "../../../shared/cache";
 import { DiscordConstants } from "../../../shared/constants";
 import { DiscordClient, type ExtractedAttachment } from "../../../shared/discord";
@@ -141,18 +141,18 @@ const loadDraftFromMessage = (
       ),
   });
 
-const immediateEphemeralError = (heading: string, message: string): FeatureResponse => ({
-  _tag: "Json",
-  body: InteractionResponse.ephemeral({
-    components: GistPayloads.ephemeralNoticeComponents(
-      heading,
-      message,
-      GistConstants.ACCENT_ERROR,
-    ),
-    componentsV2: true,
-    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-  }),
-});
+const immediateEphemeralError = (heading: string, message: string): FeatureResponse =>
+  FeatureResponse.Json({
+    body: InteractionResponse.ephemeral({
+      components: GistPayloads.ephemeralNoticeComponents(
+        heading,
+        message,
+        GistConstants.ACCENT_ERROR,
+      ),
+      componentsV2: true,
+      allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+    }),
+  });
 
 const patchOriginalV2 = (
   ctx: FeatureDispatchContext,
@@ -210,25 +210,25 @@ const deferEphemeral = (
   ctx: FeatureDispatchContext,
   work: Effect.Effect<void, unknown>,
   errorHeading: string = "Gist Error",
-): FeatureResponse => ({
-  _tag: "Deferred",
-  ack: InteractionResponse.defer({ ephemeral: true }),
-  followup: work.pipe(
-    Effect.catch((err) => patchOriginalError(ctx, errorHeading, formatErrorMessage(err))),
-  ),
-});
+): FeatureResponse =>
+  FeatureResponse.Deferred({
+    ack: InteractionResponse.defer({ ephemeral: true }),
+    followup: work.pipe(
+      Effect.catch((err) => patchOriginalError(ctx, errorHeading, formatErrorMessage(err))),
+    ),
+  });
 
 const deferUpdate = (
   ctx: FeatureDispatchContext,
   work: Effect.Effect<void, unknown>,
   errorHeading: string = "Gist Error",
-): FeatureResponse => ({
-  _tag: "Deferred",
-  ack: InteractionResponse.deferUpdate(),
-  followup: work.pipe(
-    Effect.catch((err) => patchOriginalError(ctx, errorHeading, formatErrorMessage(err))),
-  ),
-});
+): FeatureResponse =>
+  FeatureResponse.Deferred({
+    ack: InteractionResponse.deferUpdate(),
+    followup: work.pipe(
+      Effect.catch((err) => patchOriginalError(ctx, errorHeading, formatErrorMessage(err))),
+    ),
+  });
 
 export const HandlerContext = {
   nowUnixSec,
