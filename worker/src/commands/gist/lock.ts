@@ -19,7 +19,7 @@ export const LockCommitRequestSchema = Schema.Struct({
   authorName: Schema.String,
   memberRoleIds: Schema.Array(Schema.String),
   memberIsModerator: Schema.Boolean,
-  timestamp: Schema.Number,
+  timestamp: Schema.Finite,
 });
 
 export type LockCommitRequest = typeof LockCommitRequestSchema.Type;
@@ -33,7 +33,7 @@ export const LockSettingsRequestSchema = Schema.Struct({
   ext: Schema.NullOr(Schema.String),
   deadlineChoice: Schema.NullOr(Schema.String),
   allowedEditors: Schema.Array(PrincipalSchema),
-  timestamp: Schema.Number,
+  timestamp: Schema.Finite,
 });
 
 export type LockSettingsRequest = typeof LockSettingsRequestSchema.Type;

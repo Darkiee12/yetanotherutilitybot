@@ -30,7 +30,7 @@ const tryCacheMatch = (cache: Cache, key: Request): Effect.Effect<Option.Option<
     },
     catch: () => Option.none<Response>(),
   }).pipe(
-    Effect.catch(() => Effect.succeed(Option.none<Response>())),
+    Effect.orElseSucceed(() => Option.none<Response>()),
     Effect.flatMap((maybeResponse) =>
       Option.match(maybeResponse, {
         onNone: () => Effect.succeed(Option.none<Uint8Array>()),
@@ -38,10 +38,7 @@ const tryCacheMatch = (cache: Cache, key: Request): Effect.Effect<Option.Option<
           Effect.tryPromise({
             try: async () => new Uint8Array(await res.arrayBuffer()),
             catch: () => Option.none<Uint8Array>(),
-          }).pipe(
-            Effect.map(Option.some),
-            Effect.catch(() => Effect.succeed(Option.none<Uint8Array>())),
-          ),
+          }).pipe(Effect.option),
       }),
     ),
   );
@@ -59,7 +56,7 @@ const tryCachePut = (cache: Cache, key: Request, bytes: Uint8Array): Effect.Effe
       );
     },
     catch: () => undefined,
-  }).pipe(Effect.catch(() => Effect.void));
+  }).pipe(Effect.ignore);
 
 const fetchAttachment = (
   url: string,

@@ -14,6 +14,7 @@ use crate::domain::{DiscordId, DisplayBudget};
 use crate::dto::{CardRenderDto, ContributorDto, LogEntryDto};
 use crate::error::CoreError;
 
+#[derive(Debug)]
 pub struct Renderer;
 
 impl Renderer {
@@ -46,6 +47,9 @@ impl Renderer {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn public_card(
         metadata: &MetadataRef<'_>,
         head: &CommitHeader<'_>,
@@ -126,7 +130,8 @@ impl Renderer {
             .map(|l| l.author_name.chars().count().min(BLAME_MAX_AUTHOR_CHARS))
             .max()
             .unwrap_or(0);
-        let mut out = String::with_capacity((blame_lines.len() * (max_author + 32)).min(V2_TEXT_BUDGET * 2));
+        let mut out =
+            String::with_capacity((blame_lines.len() * (max_author + 32)).min(V2_TEXT_BUDGET * 2));
         let mut hex_buf = [0u8; COMMIT_HASH_HEX_LEN];
 
         for (idx, line) in blame_lines.iter().enumerate() {
@@ -166,7 +171,7 @@ impl Renderer {
         let start = page * size;
         let end = (start + size).min(total);
 
-        let slice = &commits[start..end];
+        let slice = commits.get(start..end).unwrap_or(&[]);
         let mut entries = Vec::with_capacity(slice.len());
         let mut formatted = String::with_capacity(slice.len() * 96 + 64);
         let _ = write!(
@@ -208,9 +213,7 @@ impl Renderer {
     }
 
     #[must_use]
-    pub fn aggregate_contributors(
-        commits: &[CommitHeader<'_>],
-    ) -> (Vec<ContributorDto>, usize) {
+    pub fn aggregate_contributors(commits: &[CommitHeader<'_>]) -> (Vec<ContributorDto>, usize) {
         struct Accum<'a> {
             author_id: DiscordId,
             author_name: &'a str,
@@ -227,7 +230,7 @@ impl Renderer {
                     acc.added = acc.added.saturating_add(u64::from(commit.added));
                     acc.removed = acc.removed.saturating_add(u64::from(commit.removed));
                 })
-                .or_insert(Accum {
+                .or_insert_with(|| Accum {
                     author_id: commit.author_id,
                     author_name: commit.author_name,
                     commits: 1,

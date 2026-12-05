@@ -149,7 +149,12 @@ const parseRetryAfterMs = (response: Response): number => {
 };
 
 const sleepMs = (ms: number): Effect.Effect<void> =>
-  Effect.promise(() => new Promise((resolve) => setTimeout(resolve, ms)));
+  Effect.promise(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, ms);
+      }),
+  );
 
 const fetchWithRateLimitRetry = (
   url: string,
@@ -179,7 +184,7 @@ const fetchWithRateLimitRetry = (
             try: () => res.text(),
             catch: () => "",
           }).pipe(
-            Effect.catch(() => Effect.succeed("")),
+            Effect.orElseSucceed(() => ""),
             Effect.flatMap((body) =>
               Effect.fail(new DiscordHttpError({ status: res.status, body, route })),
             ),

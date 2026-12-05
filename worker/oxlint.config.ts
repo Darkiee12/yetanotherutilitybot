@@ -1,6 +1,8 @@
 import { defineConfig } from "oxlint";
+import { recommended as effectRecommended } from "@effect/tsgo/oxlint-presets";
 
 export default defineConfig({
+  extends: [effectRecommended],
   ignorePatterns: [
     ".agent/**",
     ".agents/**",

@@ -38,7 +38,7 @@ const MockAllowedMentionsSchema = Schema.Struct({
 const MockWebhookPayloadSchema = Schema.Struct({
   embeds: Schema.optional(Schema.Array(Schema.Unknown)),
   components: Schema.optional(Schema.Array(Schema.Unknown)),
-  flags: Schema.optional(Schema.Number),
+  flags: Schema.optional(Schema.Finite),
   attachments: Schema.optional(Schema.Array(Schema.Unknown)),
   allowed_mentions: Schema.optional(MockAllowedMentionsSchema),
   data: Schema.optional(
@@ -55,10 +55,10 @@ const decodeMockPayloadJson = Schema.decodeUnknownSync(
 );
 
 const MockInteractionResponseSchema = Schema.Struct({
-  type: Schema.Number,
+  type: Schema.Finite,
   data: Schema.optional(
     Schema.Struct({
-      flags: Schema.optional(Schema.Number),
+      flags: Schema.optional(Schema.Finite),
       custom_id: Schema.optional(Schema.String),
       components: Schema.optional(Schema.Array(Schema.Unknown)),
     }),
@@ -271,7 +271,8 @@ const createMockHarness = async () => {
     const body = init?.body;
 
     if (body instanceof FormData) {
-      const rawJson = String(body.get("payload_json") ?? "{}");
+      const rawJsonEntry = body.get("payload_json");
+      const rawJson = Predicate.isString(rawJsonEntry) ? rawJsonEntry : "{}";
 
       for (const [key, val] of body.entries()) {
         if (key.startsWith("files[") && isFile(val)) {
@@ -332,7 +333,9 @@ const createMockHarness = async () => {
 
       if (method === "PATCH") {
         if (patchDelayMs > 0) {
-          await new Promise((r) => setTimeout(r, patchDelayMs));
+          await new Promise((r) => {
+            setTimeout(r, patchDelayMs);
+          });
         }
 
         const parsed = await parseFormOrJson(init);
@@ -415,7 +418,11 @@ const createMockHarness = async () => {
         botRegistry,
         req,
         env,
-        { waitUntil: (p) => pending.push(p) },
+        {
+          waitUntil: (p) => {
+            pending.push(p);
+          },
+        },
         mockFetch,
       ),
     );
@@ -431,7 +438,8 @@ const createMockHarness = async () => {
     res: Response,
   ) => {
     const form = await res.formData();
-    const payload = decodeMockPayloadJson(String(form.get("payload_json") ?? "{}"));
+    const payloadEntry = form.get("payload_json");
+    const payload = decodeMockPayloadJson(Predicate.isString(payloadEntry) ? payloadEntry : "{}");
     const files = new Map<string, Uint8Array>();
     const attachmentUrls = new Map<string, string>();
 

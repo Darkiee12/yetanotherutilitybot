@@ -2,6 +2,11 @@
 name = "gistcord-core"
 version = "0.1.0"
 edition = "2024"
+description = "WASM core for Gistcord versioned Discord gists"
+license = "MIT"
+repository = "https://github.com/Darkiee12/yetanotherutilitybot"
+keywords = ["discord", "gist", "wasm", "diff"]
+categories = ["wasm", "text-processing"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

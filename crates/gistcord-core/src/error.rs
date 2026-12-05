@@ -34,7 +34,9 @@ pub enum CoreError {
     DisplayBudgetExceeded { max: usize, actual: usize },
     #[error("no changes detected compared to current HEAD")]
     NoChangesDetected,
-    #[error("stale base hash: expected {expected}, latest HEAD is v{head_version} ({actual}) by {head_author_name}@{head_author_id}")]
+    #[error(
+        "stale base hash: expected {expected}, latest HEAD is v{head_version} ({actual}) by {head_author_name}@{head_author_id}"
+    )]
     StaleBaseHash {
         expected: String,
         actual: String,
@@ -63,7 +65,8 @@ impl From<serde_json::Error> for CoreError {
 }
 
 impl CoreError {
-    pub fn code(&self) -> &'static str {
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
         match self {
             Self::InvalidMagic => "invalidMagic",
             Self::UnsupportedVersion(_) => "unsupportedVersion",

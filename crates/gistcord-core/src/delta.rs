@@ -13,6 +13,7 @@ pub enum DeltaOp<'a> {
     InsertParentLines(Vec<&'a str>),
 }
 
+#[derive(Debug)]
 pub struct ReverseDelta;
 
 impl ReverseDelta {
@@ -34,6 +35,9 @@ impl ReverseDelta {
         (added, removed)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn encode(child: &str, parent: &str) -> Result<Vec<u8>, CoreError> {
         let input = InternedInput::new(child, parent);
         let mut diff = Diff::compute(Algorithm::Histogram, &input);
@@ -79,6 +83,9 @@ impl ReverseDelta {
         Ok(writer.into_vec())
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn parse(bytes: &[u8]) -> Result<Vec<DeltaOp<'_>>, CoreError> {
         let mut reader = ByteReader::new(bytes);
         let mut ops = Vec::with_capacity(16);
@@ -104,11 +111,10 @@ impl ReverseDelta {
         Ok(ops)
     }
 
-    pub fn apply_into(
-        child: &str,
-        delta_bytes: &[u8],
-        out: &mut String,
-    ) -> Result<(), CoreError> {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
+    pub fn apply_into(child: &str, delta_bytes: &[u8], out: &mut String) -> Result<(), CoreError> {
         let child_lines = Self::split_lines(child);
         let mut reader = ByteReader::new(delta_bytes);
         out.clear();
@@ -140,16 +146,25 @@ impl ReverseDelta {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn apply(child: &str, delta_bytes: &[u8]) -> Result<String, CoreError> {
         let mut out = String::with_capacity(child.len());
         Self::apply_into(child, delta_bytes, &mut out)?;
         Ok(out)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn decode_keyframe(payload_bytes: &[u8]) -> Result<&str, CoreError> {
         std::str::from_utf8(payload_bytes).map_err(|_| CoreError::InvalidUtf8)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if the target version is missing or delta replay fails.
     pub fn reconstruct_version(
         commits: &[CommitHeader<'_>],
         target_version: Version,
@@ -157,22 +172,30 @@ impl ReverseDelta {
         let target_idx = commits
             .iter()
             .position(|c| c.version == target_version)
-            .ok_or(CoreError::VersionNotFound(target_version.get()))?;
+            .ok_or_else(|| CoreError::VersionNotFound(target_version.get()))?;
 
         let mut keyframe_idx = target_idx;
-        while keyframe_idx > 0 && commits[keyframe_idx].payload_kind != PayloadKind::Keyframe {
+        while keyframe_idx > 0
+            && commits
+                .get(keyframe_idx)
+                .is_some_and(|c| c.payload_kind != PayloadKind::Keyframe)
+        {
             keyframe_idx -= 1;
         }
 
-        if commits[keyframe_idx].payload_kind != PayloadKind::Keyframe {
+        let keyframe_commit = commits.get(keyframe_idx).ok_or_else(|| {
+            CoreError::CorruptDelta("no keyframe ancestor found for target version".to_owned())
+        })?;
+        if keyframe_commit.payload_kind != PayloadKind::Keyframe {
             return Err(CoreError::CorruptDelta(
                 "no keyframe ancestor found for target version".to_owned(),
             ));
         }
 
-        let mut current = Self::decode_keyframe(commits[keyframe_idx].payload_bytes)?.to_owned();
+        let mut current = Self::decode_keyframe(keyframe_commit.payload_bytes)?.to_owned();
         let mut scratch = String::with_capacity(current.len());
-        for commit in &commits[(keyframe_idx + 1)..=target_idx] {
+        let replay_slice = commits.get((keyframe_idx + 1)..=target_idx).unwrap_or(&[]);
+        for commit in replay_slice {
             match commit.payload_kind {
                 PayloadKind::Keyframe => {
                     current.clear();
@@ -187,6 +210,9 @@ impl ReverseDelta {
         Ok(current)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn push_head(
         history: &mut HistoryFile,
         author_id: DiscordId,

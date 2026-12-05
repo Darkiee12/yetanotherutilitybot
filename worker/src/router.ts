@@ -92,10 +92,8 @@ const dispatchInteraction = (
     Match.when({ type: InteractionType.enums.Ping }, () =>
       encodeResponseBodyJson({ type: InteractionCallbackType.enums.Pong }).pipe(
         Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
-        Effect.catch(() =>
-          Effect.succeed(
-            jsonError("Internal Server Error", DiscordConstants.STATUS_INTERNAL_ERROR),
-          ),
+        Effect.orElseSucceed(() =>
+          jsonError("Internal Server Error", DiscordConstants.STATUS_INTERNAL_ERROR),
         ),
       ),
     ),

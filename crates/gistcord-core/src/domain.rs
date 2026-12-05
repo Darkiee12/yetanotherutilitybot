@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use sha2::{Digest, Sha256};
 
 use crate::constants::{
-    CHECKPOINT_INTERVAL, COMMIT_HASH_BYTES, COMMIT_HASH_HEX_LEN, DEFAULT_EXTENSION, HEX_DIGITS,
+    CHECKPOINT_INTERVAL, COMMIT_HASH_BYTES, COMMIT_HASH_HEX_LEN, DEFAULT_EXTENSION,
     MARKDOWN_EXTENSION, MAX_ALLOWED_EDITORS, MAX_COMMIT_MSG_CHARS, MAX_CONTENT_CHARS,
     MAX_EXT_CHARS, MAX_TITLE_CHARS, PRINCIPAL_KIND_ROLE, PRINCIPAL_KIND_USER, V2_TEXT_BUDGET,
 };
@@ -15,6 +15,9 @@ use crate::error::CoreError;
 pub struct DiscordId(u64);
 
 impl DiscordId {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn parse(raw: &str) -> Result<Self, CoreError> {
         raw.parse::<u64>()
             .map(Self)
@@ -44,6 +47,9 @@ pub struct Version(NonZeroU32);
 impl Version {
     pub const FIRST: Self = Self(NonZeroU32::MIN);
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn from_u32(value: u32) -> Result<Self, CoreError> {
         NonZeroU32::new(value)
             .map(Self)
@@ -55,6 +61,9 @@ impl Version {
         self.0.get()
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn next(self) -> Result<Self, CoreError> {
         self.0
             .checked_add(1)
@@ -87,16 +96,22 @@ impl CommitHash {
         self.0
     }
 
+    const fn hex_nibble(nibble: u8) -> u8 {
+        let v = nibble & 0x0f;
+        if v < 10 { b'0' + v } else { b'a' + (v - 10) }
+    }
+
     #[must_use]
     pub const fn to_hex7_bytes(self) -> [u8; COMMIT_HASH_HEX_LEN] {
+        let [b0, b1, b2, b3] = self.0;
         [
-            HEX_DIGITS[(self.0[0] >> 4) as usize],
-            HEX_DIGITS[(self.0[0] & 0x0f) as usize],
-            HEX_DIGITS[(self.0[1] >> 4) as usize],
-            HEX_DIGITS[(self.0[1] & 0x0f) as usize],
-            HEX_DIGITS[(self.0[2] >> 4) as usize],
-            HEX_DIGITS[(self.0[2] & 0x0f) as usize],
-            HEX_DIGITS[(self.0[3] >> 4) as usize],
+            Self::hex_nibble(b0 >> 4),
+            Self::hex_nibble(b0),
+            Self::hex_nibble(b1 >> 4),
+            Self::hex_nibble(b1),
+            Self::hex_nibble(b2 >> 4),
+            Self::hex_nibble(b2),
+            Self::hex_nibble(b3 >> 4),
         ]
     }
 
@@ -132,14 +147,16 @@ impl CommitHash {
         hasher.update(timestamp.to_string().as_bytes());
         hasher.update(b"\n");
         hasher.update(content.as_bytes());
-        let digest = hasher.finalize();
-        Self([digest[0], digest[1], digest[2], digest[3]])
+        let digest: [u8; 32] = hasher.finalize().into();
+        let [b0, b1, b2, b3, ..] = digest;
+        Self([b0, b1, b2, b3])
     }
 
     #[must_use]
     pub fn draft_hex7(draft_bytes: &[u8]) -> String {
-        let digest = Sha256::digest(draft_bytes);
-        Self([digest[0], digest[1], digest[2], digest[3]]).to_hex7_string()
+        let digest: [u8; 32] = Sha256::digest(draft_bytes).into();
+        let [b0, b1, b2, b3, ..] = digest;
+        Self([b0, b1, b2, b3]).to_hex7_string()
     }
 }
 
@@ -147,6 +164,9 @@ impl CommitHash {
 pub struct Title(String);
 
 impl Title {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn parse(raw: &str) -> Result<Self, CoreError> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -177,6 +197,9 @@ impl Title {
 pub struct Extension(String);
 
 impl Extension {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn parse(raw: Option<&str>) -> Result<Self, CoreError> {
         let candidate = match raw {
             None => return Ok(Self(DEFAULT_EXTENSION.to_owned())),
@@ -236,6 +259,9 @@ impl CommitMessage {
         Self::truncate_message(format!("Revert to v{} ({hex})", version.get()))
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn parse_or_default(
         raw: Option<&str>,
         title: &Title,
@@ -261,6 +287,9 @@ impl CommitMessage {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn parse_strict(raw: &str) -> Result<Self, CoreError> {
         let actual = raw.chars().count();
         if actual > MAX_COMMIT_MSG_CHARS {
@@ -295,6 +324,9 @@ impl CommitMessage {
 pub struct GistContent(String);
 
 impl GistContent {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn parse(raw: &str) -> Result<Self, CoreError> {
         let normalized = Self::normalize_line_endings(raw);
         let actual = normalized.chars().count();
@@ -318,7 +350,7 @@ impl GistContent {
     }
 
     #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
+    pub const fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
     }
 
@@ -364,7 +396,10 @@ pub enum PrincipalKind {
 }
 
 impl PrincipalKind {
-    pub fn from_u8(value: u8) -> Result<Self, CoreError> {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
+    pub const fn from_u8(value: u8) -> Result<Self, CoreError> {
         match value {
             PRINCIPAL_KIND_USER => Ok(Self::User),
             PRINCIPAL_KIND_ROLE => Ok(Self::Role),
@@ -412,6 +447,9 @@ impl Principal {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn from_dto(dto: &PrincipalDto) -> Result<Self, CoreError> {
         Ok(Self {
             kind: PrincipalKind::from_dto(dto.kind),
@@ -424,6 +462,9 @@ impl Principal {
 pub struct AllowedEditors(Vec<Principal>);
 
 impl AllowedEditors {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn parse(dtos: &[PrincipalDto]) -> Result<Self, CoreError> {
         if dtos.len() > MAX_ALLOWED_EDITORS {
             return Err(CoreError::TooManyAllowedEditors {
@@ -458,6 +499,9 @@ impl AllowedEditors {
 pub struct DisplayBudget(usize);
 
 impl DisplayBudget {
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if validation or decoding fails.
     pub fn check(header_text: &str, body_text: &str) -> Result<Self, CoreError> {
         let actual = header_text.chars().count() + body_text.chars().count();
         if actual > V2_TEXT_BUDGET {

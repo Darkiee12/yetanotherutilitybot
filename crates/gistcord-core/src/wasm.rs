@@ -37,13 +37,16 @@ fn pack_output(response: &WasmResponse, binary: Option<&[u8]>) -> Vec<u8> {
     out
 }
 
-fn error_response(err: CoreError) -> WasmResponse {
+fn error_response(err: &CoreError) -> WasmResponse {
     WasmResponse::Error {
         code: err.code().to_owned(),
         message: err.to_string(),
     }
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn create_gist_impl(req_json: &str) -> Result<(WasmResponse, Vec<u8>), CoreError> {
     let req: CreateGistRequest = serde_json::from_str(req_json)?;
     let title = Title::parse(&req.title)?;
@@ -107,6 +110,9 @@ pub fn create_gist_impl(req_json: &str) -> Result<(WasmResponse, Vec<u8>), CoreE
     Ok((WasmResponse::Card { card }, bytes))
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn read_head_for_modal_impl(history_bytes: &[u8]) -> Result<WasmResponse, CoreError> {
     let (_, metadata, head) = HistoryArchive::read_head(history_bytes)?;
     let content = ReverseDelta::decode_keyframe(head.payload_bytes)?;
@@ -130,6 +136,9 @@ pub fn read_head_for_modal_impl(history_bytes: &[u8]) -> Result<WasmResponse, Co
     })
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn prepare_draft_impl(
     history_bytes: &[u8],
     req_json: &str,
@@ -172,14 +181,14 @@ pub fn prepare_draft_impl(
         content.as_str(),
     )?;
 
-    let base_hash = if !head_moved {
-        head.hash
-    } else {
+    let base_hash = if head_moved {
         let (_, _, commits) = HistoryArchive::scan_headers(history_bytes)?;
         commits
             .iter()
             .find(|c| c.hash.matches_hex7(&req.base_hash))
             .map_or(head.hash, |c| c.hash)
+    } else {
+        head.hash
     };
 
     let (added, removed) = ReverseDelta::compute_line_churn(head_content, content.as_str());
@@ -212,6 +221,9 @@ pub fn prepare_draft_impl(
     ))
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn read_draft_for_modal_impl(draft_bytes: &[u8]) -> Result<WasmResponse, CoreError> {
     let draft = DraftArchive::decode(draft_bytes)?;
     let draft_hash = CommitHash::draft_hex7(draft_bytes);
@@ -226,6 +238,9 @@ pub fn read_draft_for_modal_impl(draft_bytes: &[u8]) -> Result<WasmResponse, Cor
     })
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn commit_draft_impl(
     history_bytes: &[u8],
     draft_bytes: &[u8],
@@ -285,6 +300,9 @@ pub fn commit_draft_impl(
     Ok((WasmResponse::Card { card }, Some(out_bytes)))
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn update_settings_impl(
     history_bytes: &[u8],
     req_json: &str,
@@ -330,6 +348,9 @@ pub fn update_settings_impl(
     Ok((WasmResponse::Card { card }, out_bytes))
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn inspect_diff_impl(
     history_bytes: &[u8],
     draft_bytes: &[u8],
@@ -366,6 +387,9 @@ pub fn inspect_diff_impl(
     })
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn inspect_advance_view_impl(history_bytes: &[u8]) -> Result<WasmResponse, CoreError> {
     let (_, metadata, head) = HistoryArchive::read_head(history_bytes)?;
     let content = ReverseDelta::decode_keyframe(head.payload_bytes)?;
@@ -384,6 +408,9 @@ pub fn inspect_advance_view_impl(history_bytes: &[u8]) -> Result<WasmResponse, C
     })
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn inspect_log_impl(history_bytes: &[u8], req_json: &str) -> Result<WasmResponse, CoreError> {
     let req: InspectLogRequest = serde_json::from_str(req_json)?;
     let (header, metadata, commits) = HistoryArchive::scan_headers(history_bytes)?;
@@ -403,6 +430,53 @@ pub fn inspect_log_impl(history_bytes: &[u8], req_json: &str) -> Result<WasmResp
     })
 }
 
+type CommitInspectTuple = (
+    String,
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+fn prepare_revert_payload(
+    commits: &[crate::codec::CommitHeader<'_>],
+    head: &crate::codec::CommitHeader<'_>,
+    target: &crate::codec::CommitHeader<'_>,
+    ext: &str,
+    author_id_raw: Option<&str>,
+) -> Result<CommitInspectTuple, CoreError> {
+    let snap = ReverseDelta::reconstruct_version(commits, target.version)?;
+    let head_text = ReverseDelta::decode_keyframe(head.payload_bytes)?;
+    if snap == head_text {
+        return Err(CoreError::NoChangesDetected);
+    }
+    let author_id = match author_id_raw {
+        Some(raw) => DiscordId::parse(raw)?,
+        None => head.author_id,
+    };
+    let revert_msg = CommitMessage::revert_for(target.version, target.hash);
+    let revert_content = GistContent::from_trusted(snap.clone());
+    let draft = DraftFile {
+        base_hash: head.hash,
+        author_id,
+        message: revert_msg.clone(),
+        content: revert_content,
+    };
+    let bytes = DraftArchive::encode(&draft)?;
+    let d_hash = CommitHash::draft_hex7(&bytes);
+    let body = Renderer::format_body(ext, &snap);
+    Ok((
+        snap,
+        Some(bytes),
+        Some(d_hash),
+        Some(revert_msg.as_str().to_owned()),
+        Some(body),
+    ))
+}
+
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn inspect_commit_impl(
     history_bytes: &[u8],
     req_json: &str,
@@ -461,35 +535,13 @@ pub fn inspect_commit_impl(
                 None,
             )
         }
-        CommitInspectOp::PrepareRevert => {
-            let snap = ReverseDelta::reconstruct_version(&commits, target.version)?;
-            let head_text = ReverseDelta::decode_keyframe(head.payload_bytes)?;
-            if snap == head_text {
-                return Err(CoreError::NoChangesDetected);
-            }
-            let author_id = match req.author_id.as_deref() {
-                Some(raw) => DiscordId::parse(raw)?,
-                None => head.author_id,
-            };
-            let revert_msg = CommitMessage::revert_for(target.version, target.hash);
-            let revert_content = GistContent::from_trusted(snap.clone());
-            let draft = DraftFile {
-                base_hash: head.hash,
-                author_id,
-                message: revert_msg.clone(),
-                content: revert_content,
-            };
-            let bytes = DraftArchive::encode(&draft)?;
-            let d_hash = CommitHash::draft_hex7(&bytes);
-            let body = Renderer::format_body(metadata.ext, &snap);
-            (
-                snap,
-                Some(bytes),
-                Some(d_hash),
-                Some(revert_msg.as_str().to_owned()),
-                Some(body),
-            )
-        }
+        CommitInspectOp::PrepareRevert => prepare_revert_payload(
+            &commits,
+            head,
+            target,
+            metadata.ext,
+            req.author_id.as_deref(),
+        )?,
     };
 
     let char_count = formatted_text.chars().count();
@@ -520,6 +572,9 @@ pub fn inspect_commit_impl(
     ))
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn inspect_blame_impl(history_bytes: &[u8]) -> Result<WasmResponse, CoreError> {
     let (_, metadata, commits) = HistoryArchive::scan_headers(history_bytes)?;
     let head = commits.first().ok_or(CoreError::EmptyHistory)?;
@@ -540,6 +595,9 @@ pub fn inspect_blame_impl(history_bytes: &[u8]) -> Result<WasmResponse, CoreErro
     })
 }
 
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
 pub fn inspect_metadata_impl(
     history_bytes: &[u8],
     req_json: &str,
@@ -584,97 +642,109 @@ pub fn inspect_metadata_impl(
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn create_gist(req_json: &str) -> Vec<u8> {
     match create_gist_impl(req_json) {
         Ok((resp, bytes)) => pack_output(&resp, Some(&bytes)),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn read_head_for_modal(history_bytes: &[u8]) -> Vec<u8> {
     match read_head_for_modal_impl(history_bytes) {
         Ok(resp) => pack_output(&resp, None),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn prepare_draft(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
     match prepare_draft_impl(history_bytes, req_json) {
         Ok((resp, bytes)) => pack_output(&resp, Some(&bytes)),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn read_draft_for_modal(draft_bytes: &[u8]) -> Vec<u8> {
     match read_draft_for_modal_impl(draft_bytes) {
         Ok(resp) => pack_output(&resp, None),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn commit_draft(history_bytes: &[u8], draft_bytes: &[u8], req_json: &str) -> Vec<u8> {
     match commit_draft_impl(history_bytes, draft_bytes, req_json) {
         Ok((resp, bytes)) => pack_output(&resp, bytes.as_deref()),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn update_settings(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
     match update_settings_impl(history_bytes, req_json) {
         Ok((resp, bytes)) => pack_output(&resp, Some(&bytes)),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn inspect_diff(history_bytes: &[u8], draft_bytes: &[u8]) -> Vec<u8> {
     match inspect_diff_impl(history_bytes, draft_bytes) {
         Ok(resp) => pack_output(&resp, None),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn inspect_advance_view(history_bytes: &[u8]) -> Vec<u8> {
     match inspect_advance_view_impl(history_bytes) {
         Ok(resp) => pack_output(&resp, None),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn inspect_log(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
     match inspect_log_impl(history_bytes, req_json) {
         Ok(resp) => pack_output(&resp, None),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn inspect_commit(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
     match inspect_commit_impl(history_bytes, req_json) {
         Ok((resp, bytes)) => pack_output(&resp, bytes.as_deref()),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn inspect_blame(history_bytes: &[u8]) -> Vec<u8> {
     match inspect_blame_impl(history_bytes) {
         Ok(resp) => pack_output(&resp, None),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn inspect_metadata(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
     match inspect_metadata_impl(history_bytes, req_json) {
         Ok(resp) => pack_output(&resp, None),
-        Err(err) => pack_output(&error_response(err), None),
+        Err(err) => pack_output(&error_response(&err), None),
     }
 }

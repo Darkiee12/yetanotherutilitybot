@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "build:wasm": "../scripts/build-wasm.sh",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint src tests",
+    "typecheck": "effect-tsgo tsc -p tsconfig.json --noEmit",
+    "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.ts src tests",
     "test": "bun test",
     "register": "bun run ../scripts/register-commands.ts",
     "deploy:dry": "wrangler deploy --dry-run",
@@ -19,10 +19,12 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
-    "@oxlint/plugins": "1.91.0",
+    "@effect/tsgo": "^0.76.0",
+    "@oxlint/plugins": "1.96.0",
     "@types/bun": "latest",
     "oxfmt": "^0.81.0",
-    "oxlint": "1.91.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "typescript": "7.0.2",
     "wrangler": "^4.171.0"
   }

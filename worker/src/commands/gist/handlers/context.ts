@@ -76,22 +76,20 @@ const extractChannelId = (
       Option.fromUndefinedOr(interaction.channel).pipe(Option.map((ch) => ch.id)),
     ),
     Option.map((id) => String(id)),
-    Option.match({
-      onNone: () =>
-        Effect.fail(new InteractionContextError({ reason: "Missing interaction channel ID" })),
-      onSome: Effect.succeed,
-    }),
+    Effect.fromOption,
+    Effect.mapError(
+      () => new InteractionContextError({ reason: "Missing interaction channel ID" }),
+    ),
   );
 
 const extractMessage = (
   interaction: MessageComponentInteraction,
 ): Effect.Effect<Message, InteractionContextError> =>
   Option.fromUndefinedOr(interaction.message).pipe(
-    Option.match({
-      onNone: () =>
-        Effect.fail(new InteractionContextError({ reason: "Missing component source message" })),
-      onSome: Effect.succeed,
-    }),
+    Effect.fromOption,
+    Effect.mapError(
+      () => new InteractionContextError({ reason: "Missing component source message" }),
+    ),
   );
 
 export type AttachmentLoadError = AttachmentFetchError | GzipError | DecompressionLimitError;

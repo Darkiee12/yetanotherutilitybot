@@ -21,7 +21,7 @@ export type FeatureResponse = Data.TaggedEnum<{
   };
   readonly Deferred: {
     readonly ack: CreateInteractionResponseBody;
-    readonly followup: Effect.Effect<void, unknown>;
+    readonly followup: Effect.Effect<void, Error>;
   };
 }>;
 
@@ -31,7 +31,7 @@ export interface FeatureModule {
   readonly name: string;
   readonly customIdPrefix: string;
   readonly commands: ReadonlyArray<CreateApplicationCommandBody>;
-  readonly handle: (ctx: FeatureDispatchContext) => Effect.Effect<FeatureResponse, unknown>;
+  readonly handle: (ctx: FeatureDispatchContext) => Effect.Effect<FeatureResponse, Error>;
 }
 
 const makeRegistry = (modules: ReadonlyArray<FeatureModule>) => {

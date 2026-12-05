@@ -32,18 +32,18 @@ export const CardRenderSchema = Schema.Struct({
   bodyText: Schema.String,
   title: Schema.String,
   ext: Schema.String,
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
   createdById: Schema.String,
   createdByName: Schema.String,
-  createdAt: Schema.Number,
+  createdAt: Schema.Finite,
   updatedById: Schema.String,
   updatedByName: Schema.String,
-  updatedAt: Schema.Number,
+  updatedAt: Schema.Finite,
   commitMessage: Schema.String,
-  deadline: Schema.NullOr(Schema.Number),
+  deadline: Schema.NullOr(Schema.Finite),
   allowedEditors: Schema.Array(PrincipalSchema),
-  commitCount: Schema.Number,
+  commitCount: Schema.Finite,
 });
 
 export type CardRender = typeof CardRenderSchema.Type;
@@ -51,12 +51,12 @@ export type CardRender = typeof CardRenderSchema.Type;
 export const HeadModalSchema = Schema.Struct({
   title: Schema.String,
   ext: Schema.String,
-  version: Schema.Number,
+  version: Schema.Finite,
   headHash: Schema.String,
   content: Schema.String,
   createdById: Schema.String,
   createdByName: Schema.String,
-  deadline: Schema.NullOr(Schema.Number),
+  deadline: Schema.NullOr(Schema.Finite),
   allowedEditors: Schema.Array(PrincipalSchema),
   defaultCommitMessage: Schema.String,
 });
@@ -67,14 +67,14 @@ export const PrepareDraftSchema = Schema.Struct({
   draftHash: Schema.String,
   baseHash: Schema.String,
   headHash: Schema.String,
-  headVersion: Schema.Number,
+  headVersion: Schema.Finite,
   headMoved: Schema.Boolean,
   renderedBody: Schema.String,
   commitMessage: Schema.String,
   title: Schema.String,
   ext: Schema.String,
-  added: Schema.Number,
-  removed: Schema.Number,
+  added: Schema.Finite,
+  removed: Schema.Finite,
 });
 
 export type PrepareDraftResult = typeof PrepareDraftSchema.Type;
@@ -91,15 +91,15 @@ export type DraftModal = typeof DraftModalSchema.Type;
 
 export const DiffInspectSchema = Schema.Struct({
   diffText: Schema.String,
-  charCount: Schema.Number,
+  charCount: Schema.Finite,
   inlineOk: Schema.Boolean,
   title: Schema.String,
   ext: Schema.String,
   baseHash: Schema.String,
   headHash: Schema.String,
   headMoved: Schema.Boolean,
-  added: Schema.Number,
-  removed: Schema.Number,
+  added: Schema.Finite,
+  removed: Schema.Finite,
 });
 
 export type DiffInspect = typeof DiffInspectSchema.Type;
@@ -107,33 +107,33 @@ export type DiffInspect = typeof DiffInspectSchema.Type;
 export const FormattedViewSchema = Schema.Struct({
   formattedText: Schema.String,
   rawContent: Schema.String,
-  charCount: Schema.Number,
+  charCount: Schema.Finite,
   inlineOk: Schema.Boolean,
   title: Schema.String,
   ext: Schema.String,
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
 });
 
 export type FormattedView = typeof FormattedViewSchema.Type;
 
 export const LogEntrySchema = Schema.Struct({
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
   authorId: Schema.String,
   authorName: Schema.String,
-  timestamp: Schema.Number,
-  added: Schema.Number,
-  removed: Schema.Number,
+  timestamp: Schema.Finite,
+  added: Schema.Finite,
+  removed: Schema.Finite,
   message: Schema.String,
 });
 
 export type LogEntry = typeof LogEntrySchema.Type;
 
 export const LogPageSchema = Schema.Struct({
-  page: Schema.Number,
-  totalPages: Schema.Number,
-  totalCommits: Schema.Number,
+  page: Schema.Finite,
+  totalPages: Schema.Finite,
+  totalCommits: Schema.Finite,
   title: Schema.String,
   ext: Schema.String,
   formattedText: Schema.String,
@@ -143,20 +143,20 @@ export const LogPageSchema = Schema.Struct({
 export type LogPage = typeof LogPageSchema.Type;
 
 export const CommitInspectSchema = Schema.Struct({
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
   authorId: Schema.String,
   authorName: Schema.String,
-  timestamp: Schema.Number,
-  added: Schema.Number,
-  removed: Schema.Number,
+  timestamp: Schema.Finite,
+  added: Schema.Finite,
+  removed: Schema.Finite,
   message: Schema.String,
   title: Schema.String,
   ext: Schema.String,
-  headVersion: Schema.Number,
+  headVersion: Schema.Finite,
   headHash: Schema.String,
   formattedText: Schema.String,
-  charCount: Schema.Number,
+  charCount: Schema.Finite,
   inlineOk: Schema.Boolean,
   draftHash: Schema.NullOr(Schema.String),
   revertMessage: Schema.NullOr(Schema.String),
@@ -168,29 +168,29 @@ export type CommitInspect = typeof CommitInspectSchema.Type;
 export const ContributorSchema = Schema.Struct({
   authorId: Schema.String,
   authorName: Schema.String,
-  commits: Schema.Number,
-  added: Schema.Number,
-  removed: Schema.Number,
+  commits: Schema.Finite,
+  added: Schema.Finite,
+  removed: Schema.Finite,
 });
 
 export const MetadataInspectSchema = Schema.Struct({
   title: Schema.String,
   ext: Schema.String,
-  version: Schema.Number,
+  version: Schema.Finite,
   hash: Schema.String,
-  commitCount: Schema.Number,
-  rawBytes: Schema.Number,
-  gzipBytes: Schema.Number,
+  commitCount: Schema.Finite,
+  rawBytes: Schema.Finite,
+  gzipBytes: Schema.Finite,
   createdById: Schema.String,
   createdByName: Schema.String,
-  createdAt: Schema.Number,
+  createdAt: Schema.Finite,
   updatedById: Schema.String,
   updatedByName: Schema.String,
-  updatedAt: Schema.Number,
-  deadline: Schema.NullOr(Schema.Number),
+  updatedAt: Schema.Finite,
+  deadline: Schema.NullOr(Schema.Finite),
   allowedEditors: Schema.Array(PrincipalSchema),
   topContributors: Schema.Array(ContributorSchema),
-  extraContributors: Schema.Number,
+  extraContributors: Schema.Finite,
   formattedText: Schema.String,
 });
 
@@ -200,7 +200,7 @@ export const StaleConflictSchema = Schema.Struct({
   kind: Schema.Literal("staleConflict"),
   expectedHash: Schema.String,
   headHash: Schema.String,
-  headVersion: Schema.Number,
+  headVersion: Schema.Finite,
   headAuthorId: Schema.String,
   headAuthorName: Schema.String,
   unsavedContent: Schema.String,
@@ -294,15 +294,15 @@ const invoke = (
     catch: (cause) => new WasmDecodeError({ reason: "WASM invocation failed", cause }),
   }).pipe(
     Effect.flatMap(unpackEnvelope),
-    Effect.flatMap((unpacked) =>
-      unpacked.envelope.kind === "error"
-        ? Effect.fail(
-            new WasmCoreError({
+    Effect.filterOrFail(
+      (unpacked) => unpacked.envelope.kind !== "error",
+      (unpacked) =>
+        unpacked.envelope.kind === "error"
+          ? new WasmCoreError({
               code: unpacked.envelope.code,
               message: unpacked.envelope.message,
-            }),
-          )
-        : Effect.succeed(unpacked),
+            })
+          : new WasmDecodeError({ reason: "Unexpected WASM envelope error state" }),
     ),
   );
 
