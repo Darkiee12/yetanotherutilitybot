@@ -11,6 +11,45 @@ import { GistTransport, LockTransport } from "@/commands/gist/transport";
 import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext, InteractionContextError } from "./context";
 
+const buildOriginMessageUrl = (
+  interaction: MessageComponentInteraction,
+  originMsgId: string,
+): Option.Option<string> =>
+  Option.fromUndefinedOr(interaction.channelId).pipe(
+    Option.orElse(() =>
+      Option.fromUndefinedOr(interaction.channel).pipe(Option.map((ch) => ch.id)),
+    ),
+    Option.map((channelId) => {
+      const guildSegment = Option.getOrElse(
+        Option.fromUndefinedOr(interaction.guildId).pipe(Option.map(String)),
+        () => "@me",
+      );
+
+      return `https://discord.com/channels/${guildSegment}/${String(channelId)}/${originMsgId}`;
+    }),
+  );
+
+const formatCommitNoticeBody = (params: {
+  readonly title: string;
+  readonly previousHash: string;
+  readonly hash: string;
+  readonly previousVersion: number;
+  readonly version: number;
+  readonly commitMessage: string;
+  readonly originUrl: Option.Option<string>;
+}): string => {
+  const lines = [
+    `\`${params.previousHash}..${params.hash}\` \`v${params.previousVersion} -> v${params.version}\``,
+    `Updated **${params.title}** — ${params.commitMessage}`,
+    ...Option.match(params.originUrl, {
+      onNone: () => [],
+      onSome: (url) => [`[Jump to original gist](${url})`],
+    }),
+  ];
+
+  return lines.join("\n");
+};
+
 const handleCommitButton = (
   ctx: FeatureDispatchContext,
   interaction: MessageComponentInteraction,
@@ -81,12 +120,20 @@ const handleCommitButton = (
         });
 
         yield* LockResponse.$match(result, {
-          Committed: ({ card }) =>
+          Committed: ({ card, previousHash, previousVersion }) =>
             HandlerContext.patchOriginalV2(
               ctx,
               GistPayloads.ephemeralNoticeComponents(
                 `Committed v${card.version}`,
-                `Updated **${card.title}** to \`${card.hash}\` (${card.commitMessage}).`,
+                formatCommitNoticeBody({
+                  title: card.title,
+                  previousHash,
+                  hash: card.hash,
+                  previousVersion,
+                  version: card.version,
+                  commitMessage: card.commitMessage,
+                  originUrl: buildOriginMessageUrl(interaction, originMsgId),
+                }),
                 GistConstants.ACCENT_PREVIEW,
               ),
             ),

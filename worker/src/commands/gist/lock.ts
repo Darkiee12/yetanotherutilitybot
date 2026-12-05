@@ -42,7 +42,11 @@ export const LockSettingsRequestSchema = Schema.Struct({
 export type LockSettingsRequest = typeof LockSettingsRequestSchema.Type;
 
 export const LockResponseSchema = Schema.Union([
-  Schema.TaggedStruct("Committed", { card: CardRenderSchema }),
+  Schema.TaggedStruct("Committed", {
+    card: CardRenderSchema,
+    previousHash: Schema.String,
+    previousVersion: Schema.Finite,
+  }),
   Schema.TaggedStruct("StaleConflict", { conflict: StaleConflictSchema }),
   Schema.TaggedStruct("AnchorExpired", {
     unsavedContent: Schema.String,
@@ -360,7 +364,11 @@ const executeCommitLocked = (
 
           recordCommittedHead(committedHeads, req.originMsgId, card, patchedMessage);
 
-          return LockResponse.Committed({ card });
+          return LockResponse.Committed({
+            card,
+            previousHash: head.headHash,
+            previousVersion: head.version,
+          });
         }),
     });
   }).pipe(

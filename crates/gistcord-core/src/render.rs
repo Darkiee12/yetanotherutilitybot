@@ -59,27 +59,23 @@ impl Renderer {
         let mut hex_buf = [0u8; COMMIT_HASH_HEX_LEN];
         let hash_str = head.hash.to_hex7_str(&mut hex_buf);
 
-        let mut header_text = String::with_capacity(256);
+        let mut header_text = String::with_capacity(320);
         let _ = writeln!(header_text, "# {} (`{}`)", metadata.title, metadata.ext);
         let _ = writeln!(
             header_text,
-            "**v{}** · `{hash_str}` · {}",
-            head.version.get(),
-            head.message
+            "Created by: <@{0}> `{1}@{0}`",
+            metadata.created_by_id.as_u64(),
+            metadata.created_by_name
         );
         let _ = writeln!(
             header_text,
-            "Created by: `{}@{}`",
-            metadata.created_by_name,
-            metadata.created_by_id.as_u64()
-        );
-        let _ = write!(
-            header_text,
-            "Last Updated by: `{}@{}` at <t:{}:F>",
-            head.author_name,
+            "Last Updated by: <@{0}> `{1}@{0}` at <t:{2}:F>",
             head.author_id.as_u64(),
+            head.author_name,
             head.timestamp
         );
+        let _ = writeln!(header_text, "Commit Message: {}", head.message);
+        let _ = write!(header_text, "**v{}** · `{hash_str}`", head.version.get());
         if let Some(deadline) = metadata.deadline {
             let _ = write!(header_text, "\nEdit Deadline: <t:{deadline}:R>");
         }
