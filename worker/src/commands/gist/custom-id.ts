@@ -1,4 +1,4 @@
-import { Data, Option, Schema } from "effect";
+import { Data, Match, Option, Schema } from "effect";
 import { GistConstants } from "./constants";
 import { CommitHash, DraftHash, LogCommitOp, PositiveVersion } from "./domain";
 
@@ -45,6 +45,7 @@ export const ParsedCustomIdSchema = Schema.Union([
 ]);
 
 export type ParsedCustomId = typeof ParsedCustomIdSchema.Type;
+
 export const ParsedCustomId = Data.taggedEnum<ParsedCustomId>();
 
 const decodeCommitHash = Schema.decodeUnknownOption(CommitHash);
@@ -59,7 +60,9 @@ const parseNonNegativeInt = (value: string): Option.Option<number> => {
   if (!/^\d+$/u.test(value)) {
     return Option.none();
   }
+
   const parsed = Number.parseInt(value, 10);
+
   return Number.isSafeInteger(parsed) && parsed >= 0 ? Option.some(parsed) : Option.none();
 };
 
@@ -76,11 +79,16 @@ const parseDraftHash7 = (value: string): Option.Option<DraftHash> =>
   isHex7(value) ? decodeDraftHash(value) : Option.none();
 
 const parse = (raw: string): Option.Option<ParsedCustomId> => {
-  if (!raw.startsWith(GistConstants.CUSTOM_ID_PREFIX) || raw.length > GistConstants.MAX_CUSTOM_ID_LEN) {
+  if (
+    !raw.startsWith(GistConstants.CUSTOM_ID_PREFIX) ||
+    raw.length > GistConstants.MAX_CUSTOM_ID_LEN
+  ) {
     return Option.none();
   }
+
   const parts = raw.slice(GistConstants.CUSTOM_ID_PREFIX.length).split(":");
   const head = Option.fromUndefinedOr(parts[0]);
+
   if (Option.isNone(head)) {
     return Option.none();
   }
@@ -92,34 +100,42 @@ const parse = (raw: string): Option.Option<ParsedCustomId> => {
       if (parts.length === 1) {
         return Option.some(ParsedCustomId.UpdateButton());
       }
+
       if (parts.length === 3) {
         return Option.all({
           originMsgId: Option.fromUndefinedOr(parts[1]).pipe(Option.filter(isSnowflake)),
           baseHash: Option.fromUndefinedOr(parts[2]).pipe(Option.flatMap(parseHash7)),
         }).pipe(Option.map((fields) => ParsedCustomId.UpdateModal(fields)));
       }
+
       return Option.none();
     }
+
     case "edr":
     case "dif":
     case "cmt": {
       if (parts.length !== 4) {
         return Option.none();
       }
+
+      const action = head.value;
+
       return Option.all({
         originMsgId: Option.fromUndefinedOr(parts[1]).pipe(Option.filter(isSnowflake)),
         baseHash: Option.fromUndefinedOr(parts[2]).pipe(Option.flatMap(parseHash7)),
         draftHash: Option.fromUndefinedOr(parts[3]).pipe(Option.flatMap(parseDraftHash7)),
       }).pipe(
         Option.map((fields): ParsedCustomId =>
-          head.value === "edr"
-            ? ParsedCustomId.EditAgain(fields)
-            : head.value === "dif"
-              ? ParsedCustomId.Diff(fields)
-              : ParsedCustomId.Commit(fields),
+          Match.value(action).pipe(
+            Match.when("edr", () => ParsedCustomId.EditAgain(fields)),
+            Match.when("dif", () => ParsedCustomId.Diff(fields)),
+            Match.when("cmt", () => ParsedCustomId.Commit(fields)),
+            Match.exhaustive,
+          ),
         ),
       );
     }
+
     case "log":
       return parts.length === 2
         ? Option.fromUndefinedOr(parts[1]).pipe(
@@ -143,12 +159,14 @@ const parse = (raw: string): Option.Option<ParsedCustomId> => {
       if (parts.length === 1) {
         return Option.some(ParsedCustomId.SettingButton());
       }
+
       if (parts.length === 2) {
         return Option.fromUndefinedOr(parts[1]).pipe(
           Option.filter(isSnowflake),
           Option.map((originMsgId) => ParsedCustomId.SettingModal({ originMsgId })),
         );
       }
+
       return Option.none();
     default:
       return Option.none();

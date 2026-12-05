@@ -18,15 +18,18 @@ const pipeBytes = async (
   signal: AbortSignal,
 ): Promise<Uint8Array> => {
   let total = 0;
+
   const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
       controller.enqueue(new Uint8Array(input));
       controller.close();
     },
   });
+
   const limiter = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       total += chunk.byteLength;
+
       if (!(total <= maxBytes)) {
         controller.error(new DecompressionLimitError({ maxBytes }));
       } else {
@@ -34,7 +37,9 @@ const pipeBytes = async (
       }
     },
   });
+
   const body = source.pipeThrough(codec).pipeThrough(limiter, { signal });
+
   return new Uint8Array(await new Response(body).arrayBuffer());
 };
 

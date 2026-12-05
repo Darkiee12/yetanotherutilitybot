@@ -45,6 +45,7 @@ export const CardRenderSchema = Schema.Struct({
   allowedEditors: Schema.Array(PrincipalSchema),
   commitCount: Schema.Number,
 });
+
 export type CardRender = typeof CardRenderSchema.Type;
 
 export const HeadModalSchema = Schema.Struct({
@@ -59,6 +60,7 @@ export const HeadModalSchema = Schema.Struct({
   allowedEditors: Schema.Array(PrincipalSchema),
   defaultCommitMessage: Schema.String,
 });
+
 export type HeadModal = typeof HeadModalSchema.Type;
 
 export const PrepareDraftSchema = Schema.Struct({
@@ -74,6 +76,7 @@ export const PrepareDraftSchema = Schema.Struct({
   added: Schema.Number,
   removed: Schema.Number,
 });
+
 export type PrepareDraftResult = typeof PrepareDraftSchema.Type;
 
 export const DraftModalSchema = Schema.Struct({
@@ -83,6 +86,7 @@ export const DraftModalSchema = Schema.Struct({
   message: Schema.String,
   content: Schema.String,
 });
+
 export type DraftModal = typeof DraftModalSchema.Type;
 
 export const DiffInspectSchema = Schema.Struct({
@@ -97,6 +101,7 @@ export const DiffInspectSchema = Schema.Struct({
   added: Schema.Number,
   removed: Schema.Number,
 });
+
 export type DiffInspect = typeof DiffInspectSchema.Type;
 
 export const FormattedViewSchema = Schema.Struct({
@@ -109,6 +114,7 @@ export const FormattedViewSchema = Schema.Struct({
   version: Schema.Number,
   hash: Schema.String,
 });
+
 export type FormattedView = typeof FormattedViewSchema.Type;
 
 export const LogEntrySchema = Schema.Struct({
@@ -121,6 +127,7 @@ export const LogEntrySchema = Schema.Struct({
   removed: Schema.Number,
   message: Schema.String,
 });
+
 export type LogEntry = typeof LogEntrySchema.Type;
 
 export const LogPageSchema = Schema.Struct({
@@ -132,6 +139,7 @@ export const LogPageSchema = Schema.Struct({
   formattedText: Schema.String,
   entries: Schema.Array(LogEntrySchema),
 });
+
 export type LogPage = typeof LogPageSchema.Type;
 
 export const CommitInspectSchema = Schema.Struct({
@@ -154,6 +162,7 @@ export const CommitInspectSchema = Schema.Struct({
   revertMessage: Schema.NullOr(Schema.String),
   renderedBody: Schema.NullOr(Schema.String),
 });
+
 export type CommitInspect = typeof CommitInspectSchema.Type;
 
 export const ContributorSchema = Schema.Struct({
@@ -184,6 +193,7 @@ export const MetadataInspectSchema = Schema.Struct({
   extraContributors: Schema.Number,
   formattedText: Schema.String,
 });
+
 export type MetadataInspect = typeof MetadataInspectSchema.Type;
 
 export const StaleConflictSchema = Schema.Struct({
@@ -199,6 +209,7 @@ export const StaleConflictSchema = Schema.Struct({
   title: Schema.String,
   ext: Schema.String,
 });
+
 export type StaleConflict = typeof StaleConflictSchema.Type;
 
 const WasmEnvelopeSchema = Schema.Union([
@@ -242,30 +253,42 @@ const ensureInitialized = (): void => {
 
 const unpackEnvelope = (
   raw: Uint8Array,
-): Effect.Effect<{ readonly envelope: WasmEnvelope; readonly binary: Uint8Array }, WasmDecodeError> =>
+): Effect.Effect<
+  { readonly envelope: WasmEnvelope; readonly binary: Uint8Array },
+  WasmDecodeError
+> =>
   Effect.gen(function* () {
     if (raw.byteLength < 4) {
       return yield* new WasmDecodeError({ reason: "Truncated WASM response frame" });
     }
+
     const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
     const jsonLen = view.getUint32(0, true);
+
     if (4 + jsonLen > raw.byteLength) {
       return yield* new WasmDecodeError({ reason: "Invalid WASM JSON frame length" });
     }
+
     const jsonStr = utf8Decoder.decode(raw.subarray(4, 4 + jsonLen));
     const binary = raw.subarray(4 + jsonLen);
+
     const envelope = yield* decodeEnvelopeJson(jsonStr).pipe(
       Effect.mapError((cause) => new WasmDecodeError({ reason: "Schema decode failed", cause })),
     );
+
     return { envelope, binary };
   });
 
 const invoke = (
   call: () => Uint8Array,
-): Effect.Effect<{ readonly envelope: WasmEnvelope; readonly binary: Uint8Array }, WasmCoreError | WasmDecodeError> =>
+): Effect.Effect<
+  { readonly envelope: WasmEnvelope; readonly binary: Uint8Array },
+  WasmCoreError | WasmDecodeError
+> =>
   Effect.try({
     try: () => {
       ensureInitialized();
+
       return call();
     },
     catch: (cause) => new WasmDecodeError({ reason: "WASM invocation failed", cause }),
@@ -292,7 +315,10 @@ const createGist = (req: {
   readonly timestamp: number;
   readonly deadline: Option.Option<number>;
   readonly allowedEditors: ReadonlyArray<{ readonly kind: "user" | "role"; readonly id: string }>;
-}): Effect.Effect<{ readonly card: CardRender; readonly historyBytes: Uint8Array }, WasmCoreError | WasmDecodeError> =>
+}): Effect.Effect<
+  { readonly card: CardRender; readonly historyBytes: Uint8Array },
+  WasmCoreError | WasmDecodeError
+> =>
   invoke(() =>
     create_gist(
       JSON.stringify({
@@ -398,6 +424,7 @@ const commitDraft = (
           }),
         );
       }
+
       if (envelope.kind === "staleConflict") {
         return Effect.succeed(
           CommitOutcome.StaleConflict({
@@ -405,6 +432,7 @@ const commitDraft = (
           }),
         );
       }
+
       return Effect.fail(new WasmDecodeError({ reason: `Unexpected kind: ${envelope.kind}` }));
     }),
   );
@@ -417,7 +445,10 @@ const updateSettings = (
     readonly deadline: Option.Option<number>;
     readonly allowedEditors: ReadonlyArray<{ readonly kind: "user" | "role"; readonly id: string }>;
   },
-): Effect.Effect<{ readonly card: CardRender; readonly historyBytes: Uint8Array }, WasmCoreError | WasmDecodeError> =>
+): Effect.Effect<
+  { readonly card: CardRender; readonly historyBytes: Uint8Array },
+  WasmCoreError | WasmDecodeError
+> =>
   invoke(() =>
     update_settings(
       historyBytes,

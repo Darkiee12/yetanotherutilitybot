@@ -1,4 +1,4 @@
-import { Data, Effect, Option } from "effect";
+import { Data, Effect, Option, Predicate } from "effect";
 
 const CACHE_ORIGIN = "https://gistcord.cache/att/";
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -10,8 +10,12 @@ export class AttachmentFetchError extends Data.TaggedError("AttachmentFetchError
 }> {}
 
 const getDefaultCache = (): Option.Option<Cache> =>
-  Option.fromNullishOr((globalThis as { readonly caches?: { readonly default?: Cache } }).caches).pipe(
-    Option.flatMap((storage) => Option.fromNullishOr(storage.default)),
+  Option.fromNullishOr(globalThis.caches).pipe(
+    Option.flatMap((storage) =>
+      Predicate.hasProperty(storage, "default") && storage.default instanceof Cache
+        ? Option.some(storage.default)
+        : Option.none(),
+    ),
   );
 
 const syntheticCacheKey = (attachmentId: string): Request =>
@@ -21,6 +25,7 @@ const tryCacheMatch = (cache: Cache, key: Request): Effect.Effect<Option.Option<
   Effect.tryPromise({
     try: async () => {
       const hit = await cache.match(key);
+
       return Option.fromNullishOr(hit);
     },
     catch: () => Option.none<Response>(),

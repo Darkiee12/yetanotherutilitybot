@@ -49,6 +49,7 @@ const handleUpdateButton = (
         : Predicate.hasProperty(err, "deadline")
           ? "The edit deadline for this gist has passed."
           : HandlerContext.formatErrorMessage(err);
+
       return Effect.succeed(HandlerContext.immediateEphemeralError("Cannot Edit Gist", msg));
     }),
   );
@@ -78,13 +79,16 @@ const handleUpdateModalSubmit = (
         });
 
         const fields = ModalFields.from(interaction);
+
         const content = Option.getOrElse(
           fields.getText(GistConstants.MODAL_FIELD_CONTENT),
           () => "",
         );
-        const message = fields
-          .getText(GistConstants.MODAL_FIELD_MESSAGE)
-          .pipe(Option.map((s) => s.trim()), Option.filter((s) => s.length > 0));
+
+        const message = fields.getText(GistConstants.MODAL_FIELD_MESSAGE).pipe(
+          Option.map((s) => s.trim()),
+          Option.filter((s) => s.length > 0),
+        );
 
         const prepared = yield* GistCore.prepareDraft(raw, {
           baseHash,
@@ -157,6 +161,7 @@ const handleDiffButton = (
       Effect.gen(function* () {
         const channelId = yield* HandlerContext.extractChannelId(interaction);
         const message = yield* HandlerContext.extractMessage(interaction);
+
         const [historyLoaded, draftLoaded] = yield* Effect.all(
           [
             HandlerContext.loadHistoryByMessageId(ctx, channelId, originMsgId),

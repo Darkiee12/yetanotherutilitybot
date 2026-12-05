@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Effect, Fiber, Option, Result } from "effect";
+import { Effect, Exit, Fiber, Option, Predicate, Result, Schema } from "effect";
 import { Permission } from "effecord/model/permission";
 import type { WorkerEnv } from "@/env";
 import { botRegistry } from "@/index";
@@ -15,6 +15,7 @@ import { GistCore } from "@/commands/gist/wasm";
 
 const wasmPath = resolve(import.meta.dir, "../src/commands/gist/pkg/gistcord_core_bg.wasm");
 const wasmBytes = readFileSync(wasmPath);
+
 GistCore.initWithModule(new WebAssembly.Module(wasmBytes));
 
 const bytesToHex = (bytes: Uint8Array): string =>
@@ -23,20 +24,154 @@ const bytesToHex = (bytes: Uint8Array): string =>
 const generateEd25519Keypair = async () => {
   const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+
   return {
     publicKeyHex: bytesToHex(rawPub),
     privateKey: kp.privateKey,
   };
 };
 
+const MockAllowedMentionsSchema = Schema.Struct({
+  parse: Schema.Array(Schema.String),
+});
+
+const MockWebhookPayloadSchema = Schema.Struct({
+  embeds: Schema.optional(Schema.Array(Schema.Unknown)),
+  components: Schema.optional(Schema.Array(Schema.Unknown)),
+  flags: Schema.optional(Schema.Number),
+  attachments: Schema.optional(Schema.Array(Schema.Unknown)),
+  allowed_mentions: Schema.optional(MockAllowedMentionsSchema),
+  data: Schema.optional(
+    Schema.Struct({
+      allowed_mentions: Schema.optional(MockAllowedMentionsSchema),
+    }),
+  ),
+});
+
+type MockWebhookPayload = typeof MockWebhookPayloadSchema.Type;
+
+const decodeMockPayloadJson = Schema.decodeUnknownSync(
+  Schema.fromJsonString(MockWebhookPayloadSchema),
+);
+
+const MockInteractionResponseSchema = Schema.Struct({
+  type: Schema.Number,
+  data: Schema.optional(
+    Schema.Struct({
+      flags: Schema.optional(Schema.Number),
+      custom_id: Schema.optional(Schema.String),
+      components: Schema.optional(Schema.Array(Schema.Unknown)),
+    }),
+  ),
+});
+
+const decodeInteractionResponse = Schema.decodeUnknownSync(MockInteractionResponseSchema);
+const isFile = Schema.is(Schema.instanceOf(File));
+
+const requireDefined = <T>(value: T | undefined, label: string): T => {
+  if (value === undefined) {
+    throw new Error(`Expected ${label}`);
+  }
+
+  return value;
+};
+
+interface MockInteractionPayload {
+  readonly id?: string;
+  readonly application_id?: string;
+  readonly type: number;
+  readonly token?: string;
+  readonly version?: number;
+  readonly channel_id?: string;
+  readonly app_permissions?: string;
+  readonly member?: ReturnType<typeof makeMember>;
+  readonly message?: Partial<MockDiscordMessage>;
+  readonly data?: {
+    readonly id?: string;
+    readonly name?: string;
+    readonly type?: number;
+    readonly custom_id?: string;
+    readonly component_type?: number;
+    readonly values?: ReadonlyArray<string>;
+    readonly options?: ReadonlyArray<{ readonly name: string; readonly type: number }>;
+    readonly components?: ReadonlyArray<{
+      readonly type: number;
+      readonly label?: string;
+      readonly component?: {
+        readonly type: number;
+        readonly custom_id: string;
+        readonly value?: string;
+        readonly values?: ReadonlyArray<string>;
+      };
+    }>;
+    readonly resolved?: {
+      readonly users?: Record<string, ReturnType<typeof makeUser>>;
+      readonly roles?: Record<
+        string,
+        {
+          readonly id: string;
+          readonly name: string;
+          readonly color: number;
+          readonly hoist: boolean;
+          readonly position: number;
+          readonly permissions: string;
+          readonly managed: boolean;
+          readonly mentionable: boolean;
+          readonly colors: {
+            readonly primary_color: number;
+            readonly secondary_color: null;
+            readonly tertiary_color: null;
+          };
+          readonly flags: number;
+        }
+      >;
+    };
+  };
+}
+
+interface MockAttachment {
+  readonly id: string;
+  readonly filename: string;
+  readonly size: number;
+  readonly url: string;
+  readonly proxy_url: string;
+}
+
+interface MockDiscordMessage {
+  readonly id: string;
+  readonly channel_id: string;
+  readonly author: {
+    readonly id: string;
+    readonly username: string;
+    readonly discriminator: string;
+    readonly global_name: null;
+    readonly avatar: null;
+    readonly bot?: boolean;
+  };
+  readonly content: string;
+  readonly timestamp: string;
+  readonly edited_timestamp: null;
+  readonly tts: boolean;
+  readonly mention_everyone: boolean;
+  readonly mentions: ReadonlyArray<never>;
+  readonly mention_roles: ReadonlyArray<never>;
+  readonly attachments: ReadonlyArray<MockAttachment>;
+  readonly embeds: ReadonlyArray<unknown>;
+  readonly components: ReadonlyArray<unknown>;
+  readonly pinned: boolean;
+  readonly type: number;
+  readonly flags: number;
+}
+
 const signInteractionRequest = async (
   privateKey: CryptoKey,
-  payload: unknown,
+  payload: MockInteractionPayload,
   timestamp: string = String(Math.floor(Date.now() / 1000)),
 ): Promise<Request> => {
   const body = JSON.stringify(payload);
   const message = new TextEncoder().encode(`${timestamp}${body}`);
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, privateKey, message));
+
   return new Request("https://worker.test/interactions", {
     method: "POST",
     headers: {
@@ -51,7 +186,7 @@ const signInteractionRequest = async (
 interface StoredMessage {
   id: string;
   channelId: string;
-  payload: Record<string, unknown>;
+  payload: MockWebhookPayload;
   files: Map<string, Uint8Array>;
   attachmentUrls: Map<string, string>;
 }
@@ -60,29 +195,39 @@ const createMockHarness = async () => {
   const keys = await generateEd25519Keypair();
   const messages = new Map<string, StoredMessage>();
   const cdnFiles = new Map<string, Uint8Array>();
+
   const webhookPatches: Array<{
     readonly token: string;
-    readonly payload: Record<string, unknown>;
+    readonly payload: MockWebhookPayload;
     readonly files: Map<string, Uint8Array>;
   }> = [];
+
   let nextAttId = 900_000_001;
 
-  const storeFile = (filename: string, bytes: Uint8Array): { readonly id: string; readonly url: string } => {
+  const storeFile = (filename: string, bytes: Uint8Array) => {
     const id = String(nextAttId++);
     const url = `https://cdn.discordapp.com/attachments/100/${id}/${filename}`;
     cdnFiles.set(url, bytes);
+
     return { id, url };
   };
 
-  const buildDiscordMessageJson = (msg: StoredMessage): Record<string, unknown> => {
-    const attachments: Array<Record<string, unknown>> = [];
+  const buildDiscordMessageJson = (msg: StoredMessage): MockDiscordMessage => {
+    const attachments: Array<MockAttachment> = [];
+
     for (const [filename, url] of msg.attachmentUrls.entries()) {
       const idMatch = /\/attachments\/\d+\/(\d+)\//u.exec(url);
+
       const id = Option.fromNullishOr(idMatch).pipe(
         Option.flatMap((m) => Option.fromNullishOr(m[1])),
         Option.getOrElse(() => "1"),
       );
-      const bytes = Option.getOrElse(Option.fromUndefinedOr(cdnFiles.get(url)), () => new Uint8Array());
+
+      const bytes = Option.getOrElse(
+        Option.fromUndefinedOr(cdnFiles.get(url)),
+        () => new Uint8Array(),
+      );
+
       attachments.push({
         id,
         filename,
@@ -91,6 +236,7 @@ const createMockHarness = async () => {
         proxy_url: url,
       });
     }
+
     return {
       id: msg.id,
       channel_id: msg.channelId,
@@ -110,77 +256,93 @@ const createMockHarness = async () => {
       mentions: [],
       mention_roles: [],
       attachments,
-      embeds: Option.getOrElse(Option.fromUndefinedOr(msg.payload.embeds as unknown[]), () => []),
-      components: Option.getOrElse(
-        Option.fromUndefinedOr(msg.payload.components as unknown[]),
-        () => [],
-      ),
+      embeds: msg.payload.embeds ?? [],
+      components: msg.payload.components ?? [],
       pinned: false,
       type: 0,
-      flags: Option.getOrElse(Option.fromUndefinedOr(msg.payload.flags as number), () => 0),
+      flags: msg.payload.flags ?? 0,
     };
   };
 
   const parseFormOrJson = async (
     init?: RequestInit,
-  ): Promise<{ readonly payload: Record<string, unknown>; readonly files: Map<string, Uint8Array> }> => {
+  ): Promise<{ readonly payload: MockWebhookPayload; readonly files: Map<string, Uint8Array> }> => {
     const files = new Map<string, Uint8Array>();
     const body = init?.body;
+
     if (body instanceof FormData) {
       const rawJson = String(body.get("payload_json") ?? "{}");
+
       for (const [key, val] of body.entries()) {
-        if (key.startsWith("files[") && typeof val !== "string") {
-          const blob = val as File;
-          const name = typeof blob.name === "string" && blob.name.length > 0 ? blob.name : key;
-          files.set(name, new Uint8Array(await blob.arrayBuffer()));
+        if (key.startsWith("files[") && isFile(val)) {
+          const name = val.name.length > 0 ? val.name : key;
+          files.set(name, new Uint8Array(await val.arrayBuffer()));
         }
       }
-      return { payload: JSON.parse(rawJson) as Record<string, unknown>, files };
+
+      return { payload: decodeMockPayloadJson(rawJson), files };
     }
-    if (typeof body === "string") {
-      return { payload: JSON.parse(body) as Record<string, unknown>, files };
+
+    if (Predicate.isString(body)) {
+      return { payload: decodeMockPayloadJson(body), files };
     }
+
     return { payload: {}, files };
   };
 
   let patchDelayMs = 0;
 
-  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  const mockFetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = Predicate.isString(input)
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+
     const method = (init?.method ?? "GET").toUpperCase();
 
     if (url.startsWith("https://cdn.discordapp.com/")) {
       const bytes = cdnFiles.get(url);
+
       if (!bytes) {
         return new Response("Not Found", { status: 404 });
       }
+
       return new Response(new Blob([new Uint8Array(bytes)]), { status: 200 });
     }
 
     const msgMatch = /\/channels\/(\d+)\/messages\/(\d+)$/u.exec(url);
+
     if (msgMatch) {
       const channelId = msgMatch[1] ?? "";
       const messageId = msgMatch[2] ?? "";
+
       if (method === "GET") {
         const stored = messages.get(messageId);
+
         if (!stored) {
           return new Response("Not Found", { status: 404 });
         }
+
         return new Response(JSON.stringify(buildDiscordMessageJson(stored)), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
       }
+
       if (method === "PATCH") {
         if (patchDelayMs > 0) {
           await new Promise((r) => setTimeout(r, patchDelayMs));
         }
+
         const parsed = await parseFormOrJson(init);
         const attachmentUrls = new Map<string, string>();
+
         for (const [filename, bytes] of parsed.files.entries()) {
           const stored = storeFile(filename, bytes);
           attachmentUrls.set(filename, stored.url);
         }
+
         const updated: StoredMessage = {
           id: messageId,
           channelId,
@@ -188,7 +350,9 @@ const createMockHarness = async () => {
           files: parsed.files,
           attachmentUrls,
         };
+
         messages.set(messageId, updated);
+
         return new Response(JSON.stringify(buildDiscordMessageJson(updated)), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -197,10 +361,12 @@ const createMockHarness = async () => {
     }
 
     const webhookMatch = /\/webhooks\/\d+\/([^/]+)\/messages\/@original$/u.exec(url);
+
     if (webhookMatch && method === "PATCH") {
       const token = webhookMatch[1] ?? "";
       const parsed = await parseFormOrJson(init);
       webhookPatches.push({ token, payload: parsed.payload, files: parsed.files });
+
       return new Response(JSON.stringify({ id: "777", ...parsed.payload }), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -208,7 +374,11 @@ const createMockHarness = async () => {
     }
 
     return new Response(`Unhandled mock URL: ${method} ${url}`, { status: 404 });
-  }) as typeof fetch;
+  };
+
+  const mockFetch: typeof fetch = Object.assign(mockFetchImpl, {
+    preconnect: fetch.preconnect,
+  });
 
   const doInstances = new Map<string, GistLockDO>();
 
@@ -218,25 +388,28 @@ const createMockHarness = async () => {
     DISCORD_BOT_TOKEN: "mock-bot-token",
     DISCORD_API_BASE: "https://discord.mock/api/v10",
     GIST_LOCK: {
-      idFromName: (name: string) => ({ toString: () => name }) as DurableObjectId,
-      get: (id: DurableObjectId) => {
+      idFromName: (name: string) => ({ toString: () => name }),
+      get: (id) => {
         const key = id.toString();
-        let instance = doInstances.get(key);
-        if (!instance) {
-          instance = new GistLockDO({} as DurableObjectState, env, mockFetch);
-          doInstances.set(key, instance);
+        const existing = doInstances.get(key);
+        const activeInstance = existing ?? new GistLockDO(undefined, env, mockFetch);
+
+        if (!existing) {
+          doInstances.set(key, activeInstance);
         }
+
         return {
           fetch: (input: RequestInfo | URL, init?: RequestInit) =>
-            instance!.fetch(new Request(input, init)),
-        } as unknown as DurableObjectStub;
+            activeInstance.fetch(new Request(input, init)),
+        };
       },
-    } as unknown as DurableObjectNamespace,
+    },
   };
 
-  const dispatch = async (payload: unknown) => {
+  const dispatch = async (payload: MockInteractionPayload) => {
     const req = await signInteractionRequest(keys.privateKey, payload);
     const pending: Array<Promise<unknown>> = [];
+
     const res = await Effect.runPromise(
       BotRouter.handleRequest(
         botRegistry,
@@ -246,7 +419,9 @@ const createMockHarness = async () => {
         mockFetch,
       ),
     );
+
     await Promise.all(pending);
+
     return res;
   };
 
@@ -256,24 +431,23 @@ const createMockHarness = async () => {
     res: Response,
   ) => {
     const form = await res.formData();
-    const payload = JSON.parse(String(form.get("payload_json") ?? "{}")) as Record<string, unknown>;
+    const payload = decodeMockPayloadJson(String(form.get("payload_json") ?? "{}"));
     const files = new Map<string, Uint8Array>();
     const attachmentUrls = new Map<string, string>();
+
     for (const [k, v] of form.entries()) {
-      if (k.startsWith("files[") && typeof v !== "string") {
-        const blob = v as File;
-        const name =
-          typeof blob.name === "string" && blob.name.length > 0
-            ? blob.name
-            : GistConstants.HISTORY_FILENAME;
-        const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (k.startsWith("files[") && isFile(v)) {
+        const name = v.name.length > 0 ? v.name : GistConstants.HISTORY_FILENAME;
+        const bytes = new Uint8Array(await v.arrayBuffer());
         files.set(name, bytes);
         const stored = storeFile(name, bytes);
         attachmentUrls.set(name, stored.url);
       }
     }
+
     const msg: StoredMessage = { id: messageId, channelId, payload, files, attachmentUrls };
     messages.set(messageId, msg);
+
     return msg;
   };
 
@@ -313,6 +487,7 @@ const makeMember = (id: string, username: string, roles: string[] = [], permissi
 });
 
 const VIEW_ONLY_PERMS = String(new Permission({ bits: 0n }).add("ViewChannel").bits);
+
 const BOT_FULL_PERMS = String(
   new Permission({ bits: 0n }).add("ViewChannel").add("ReadMessageHistory").bits,
 );
@@ -328,6 +503,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
         h.env,
       ),
     );
+
     expect(getRes.status).toBe(405);
 
     const badSigRes = await Effect.runPromise(
@@ -344,6 +520,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
         h.env,
       ),
     );
+
     expect(badSigRes.status).toBe(401);
 
     const pingRes = await h.dispatch({
@@ -353,6 +530,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       token: "tok-ping",
       version: 1,
     });
+
     expect(pingRes.status).toBe(200);
     expect(await pingRes.json()).toEqual({ type: 1 });
 
@@ -365,6 +543,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       data: { id: "9", name: "othercmd", type: 1 },
     });
+
     expect(unknownCmdRes.status).toBe(404);
 
     const unknownPrefixRes = await h.dispatch({
@@ -374,9 +553,16 @@ describe("gistcord modular worker & DO end-to-end", () => {
       token: "tok-prefix",
       version: 1,
       channel_id: "100",
-      message: h.buildDiscordMessageJson({ id: "99", channelId: "100", payload: {}, files: new Map(), attachmentUrls: new Map() }),
+      message: h.buildDiscordMessageJson({
+        id: "99",
+        channelId: "100",
+        payload: {},
+        files: new Map(),
+        attachmentUrls: new Map(),
+      }),
       data: { custom_id: "poll:vote:1", component_type: 2 },
     });
+
     expect(unknownPrefixRes.status).toBe(404);
   });
 
@@ -399,10 +585,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
         options: [{ name: "new", type: 1 }],
       },
     });
+
     expect(deniedRes.status).toBe(200);
-    const deniedJson = (await deniedRes.json()) as { type: number; data: { flags: number } };
+    const deniedJson = decodeInteractionResponse(await deniedRes.json());
     expect(deniedJson.type).toBe(4);
-    expect(deniedJson.data.flags & Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits)).toBe(
+    expect((deniedJson.data?.flags ?? 0) & Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits)).toBe(
       Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits),
     );
 
@@ -422,14 +609,14 @@ describe("gistcord modular worker & DO end-to-end", () => {
         options: [{ name: "new", type: 1 }],
       },
     });
+
     expect(modalRes.status).toBe(200);
-    const modalJson = (await modalRes.json()) as {
-      type: number;
-      data: { custom_id: string; components: unknown[] };
-    };
+
+    const modalJson = decodeInteractionResponse(await modalRes.json());
+
     expect(modalJson.type).toBe(9);
-    expect(modalJson.data.custom_id).toBe(CustomId.encodeNew());
-    expect(modalJson.data.components.length).toBe(5);
+    expect(modalJson.data?.custom_id).toBe(CustomId.encodeNew());
+    expect(modalJson.data?.components?.length).toBe(5);
 
     const createSubmitRes = await h.dispatch({
       id: "12",
@@ -461,10 +648,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
         ],
       },
     });
+
     expect(createSubmitRes.status).toBe(200);
     const originMsg = await h.registerPublicMessageFromMultipart("20001", "100", createSubmitRes);
     expect(originMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
-    expect((originMsg.payload.data as { allowed_mentions: { parse: unknown[] } }).allowed_mentions).toEqual({
+    expect(originMsg.payload.data?.allowed_mentions).toEqual({
       parse: [],
     });
 
@@ -479,17 +667,20 @@ describe("gistcord modular worker & DO end-to-end", () => {
       message: h.buildDiscordMessageJson(originMsg),
       data: { custom_id: CustomId.encodeUpdateButton(), component_type: 2 },
     });
+
     expect(updateBtnRes.status).toBe(200);
-    const updModalJson = (await updateBtnRes.json()) as {
-      type: number;
-      data: { custom_id: string };
-    };
+
+    const updModalJson = decodeInteractionResponse(await updateBtnRes.json());
+
     expect(updModalJson.type).toBe(9);
-    const updParsed = CustomId.parse(updModalJson.data.custom_id);
+    const updCustomId = requireDefined(updModalJson.data?.custom_id, "UpdateModal custom_id");
+    const updParsed = CustomId.parse(updCustomId);
     expect(Option.isSome(updParsed)).toBe(true);
-    if (Option.isNone(updParsed) || updParsed.value._tag !== "UpdateModal") {
+
+    if (Option.isNone(updParsed) || !Predicate.isTagged(updParsed.value, "UpdateModal")) {
       throw new Error("Expected UpdateModal custom_id");
     }
+
     const v1Hash = updParsed.value.baseHash;
 
     const previewRes = await h.dispatch({
@@ -501,7 +692,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1002", "bob"),
       data: {
-        custom_id: updModalJson.data.custom_id,
+        custom_id: updCustomId,
         components: [
           {
             type: 18,
@@ -516,15 +707,25 @@ describe("gistcord modular worker & DO end-to-end", () => {
         ],
       },
     });
+
     expect(previewRes.status).toBe(200);
-    const draftPatch = h.webhookPatches.find((p) => p.token === "tok-upd-submit");
-    expect(draftPatch).toBeDefined();
-    const draftBytesGzip = draftPatch!.files.get(GistConstants.DRAFT_FILENAME)!;
+
+    const draftPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-upd-submit"),
+      "tok-upd-submit patch",
+    );
+
+    const draftBytesGzip = requireDefined(
+      draftPatch.files.get(GistConstants.DRAFT_FILENAME),
+      "draft attachment",
+    );
+
     expect(draftBytesGzip.byteLength).toBeGreaterThan(0);
 
     const draftRaw = await Effect.runPromise(Gzip.inflateBounded(draftBytesGzip));
     const draftInfo = await Effect.runPromise(GistCore.readDraftForModal(draftRaw));
     const storedDraft = h.storeFile(GistConstants.DRAFT_FILENAME, draftBytesGzip);
+
     const ephemeralDraftMsg = {
       ...h.buildDiscordMessageJson(originMsg),
       id: "30001",
@@ -554,8 +755,9 @@ describe("gistcord modular worker & DO end-to-end", () => {
         component_type: 2,
       },
     });
+
     expect(editAgainRes.status).toBe(200);
-    expect(((await editAgainRes.json()) as { type: number }).type).toBe(9);
+    expect(decodeInteractionResponse(await editAgainRes.json()).type).toBe(9);
 
     await h.dispatch({
       id: "16",
@@ -571,8 +773,13 @@ describe("gistcord modular worker & DO end-to-end", () => {
         component_type: 2,
       },
     });
-    const diffPatch = h.webhookPatches.find((p) => p.token === "tok-diff");
-    expect(JSON.stringify(diffPatch!.payload)).toContain("Updated by bob");
+
+    const diffPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-diff"),
+      "tok-diff patch",
+    );
+
+    expect(JSON.stringify(diffPatch.payload)).toContain("Updated by bob");
 
     await h.dispatch({
       id: "17",
@@ -588,10 +795,15 @@ describe("gistcord modular worker & DO end-to-end", () => {
         component_type: 2,
       },
     });
-    const commitPatch = h.webhookPatches.find((p) => p.token === "tok-commit-v2");
-    expect(JSON.stringify(commitPatch!.payload)).toContain("Committed v2");
 
-    const liveV2 = h.messages.get("20001")!;
+    const commitPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-commit-v2"),
+      "tok-commit-v2 patch",
+    );
+
+    expect(JSON.stringify(commitPatch.payload)).toContain("Committed v2");
+
+    const liveV2 = requireDefined(h.messages.get("20001"), "message 20001 v2");
     expect(liveV2.payload.attachments).toEqual([]);
     expect(liveV2.payload.allowed_mentions).toEqual({ parse: [] });
 
@@ -606,8 +818,13 @@ describe("gistcord modular worker & DO end-to-end", () => {
       message: h.buildDiscordMessageJson(liveV2),
       data: { custom_id: CustomId.encodeLogPage(0), component_type: 2 },
     });
-    const logPatch = h.webhookPatches.find((p) => p.token === "tok-log");
-    expect(JSON.stringify(logPatch!.payload)).toContain("Bob's update");
+
+    const logPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-log"),
+      "tok-log patch",
+    );
+
+    expect(JSON.stringify(logPatch.payload)).toContain("Bob's update");
 
     await h.dispatch({
       id: "19",
@@ -624,8 +841,13 @@ describe("gistcord modular worker & DO end-to-end", () => {
         values: ["20001:1"],
       },
     });
-    const selPatch = h.webhookPatches.find((p) => p.token === "tok-logsel");
-    expect(JSON.stringify(selPatch!.payload)).toContain("Revert to v1");
+
+    const selPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-logsel"),
+      "tok-logsel patch",
+    );
+
+    expect(JSON.stringify(selPatch.payload)).toContain("Revert to v1");
 
     await h.dispatch({
       id: "20",
@@ -641,8 +863,17 @@ describe("gistcord modular worker & DO end-to-end", () => {
         component_type: 2,
       },
     });
-    const revPatch = h.webhookPatches.find((p) => p.token === "tok-revert-prep");
-    const revDraftGzip = revPatch!.files.get(GistConstants.DRAFT_FILENAME)!;
+
+    const revPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-revert-prep"),
+      "tok-revert-prep patch",
+    );
+
+    const revDraftGzip = requireDefined(
+      revPatch.files.get(GistConstants.DRAFT_FILENAME),
+      "revert draft attachment",
+    );
+
     const revDraftRaw = await Effect.runPromise(Gzip.inflateBounded(revDraftGzip));
     const revDraftInfo = await Effect.runPromise(GistCore.readDraftForModal(revDraftRaw));
     const storedRev = h.storeFile(GistConstants.DRAFT_FILENAME, revDraftGzip);
@@ -674,10 +905,15 @@ describe("gistcord modular worker & DO end-to-end", () => {
         component_type: 2,
       },
     });
-    const revCommitPatch = h.webhookPatches.find((p) => p.token === "tok-revert-commit");
-    expect(JSON.stringify(revCommitPatch!.payload)).toContain("Committed v3");
 
-    const liveV3 = h.messages.get("20001")!;
+    const revCommitPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-revert-commit"),
+      "tok-revert-commit patch",
+    );
+
+    expect(JSON.stringify(revCommitPatch.payload)).toContain("Committed v3");
+
+    const liveV3 = requireDefined(h.messages.get("20001"), "message 20001 v3");
 
     for (const [tool, token] of [
       ["adv", "tok-adv"],
@@ -698,17 +934,34 @@ describe("gistcord modular worker & DO end-to-end", () => {
       });
     }
 
-    expect(JSON.stringify(h.webhookPatches.find((p) => p.token === "tok-adv")!.payload)).toContain(
-      "Initial draft",
+    const advPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-adv"),
+      "tok-adv patch",
     );
-    expect(JSON.stringify(h.webhookPatches.find((p) => p.token === "tok-blm")!.payload)).toContain(
-      "v1",
+
+    expect(JSON.stringify(advPatch.payload)).toContain("Initial draft");
+
+    const blmPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-blm"),
+      "tok-blm patch",
     );
-    const metaStr = JSON.stringify(h.webhookPatches.find((p) => p.token === "tok-meta")!.payload);
+
+    expect(JSON.stringify(blmPatch.payload)).toContain("v1");
+
+    const metaPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-meta"),
+      "tok-meta patch",
+    );
+
+    const metaStr = JSON.stringify(metaPatch.payload);
     expect(metaStr).toContain("alice-renamed");
     expect(metaStr).toContain("2 commit(s)");
 
-    const rawPatch = h.webhookPatches.find((p) => p.token === "tok-raw")!;
+    const rawPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-raw"),
+      "tok-raw patch",
+    );
+
     expect(rawPatch.payload.flags).toBe(Number(DiscordConstants.FLAG_EPHEMERAL.bits));
     expect(rawPatch.files.has("Release_Notes.md")).toBe(true);
 
@@ -723,7 +976,8 @@ describe("gistcord modular worker & DO end-to-end", () => {
       message: h.buildDiscordMessageJson(liveV3),
       data: { custom_id: CustomId.encodeSettingButton(), component_type: 2 },
     });
-    expect(((await settingDeniedRes.json()) as { type: number }).type).toBe(4);
+
+    expect(decodeInteractionResponse(await settingDeniedRes.json()).type).toBe(4);
 
     await h.dispatch({
       id: "41",
@@ -776,11 +1030,16 @@ describe("gistcord modular worker & DO end-to-end", () => {
         ],
       },
     });
-    expect(
-      JSON.stringify(h.webhookPatches.find((p) => p.token === "tok-set-submit")!.payload),
-    ).toContain("Release Notes Final");
 
-    const liveV3Updated = h.messages.get("20001")!;
+    const setSubmitPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-set-submit"),
+      "tok-set-submit patch",
+    );
+
+    expect(JSON.stringify(setSubmitPatch.payload)).toContain("Release Notes Final");
+
+    const liveV3Updated = requireDefined(h.messages.get("20001"), "message 20001 updated");
+
     const settingModalRes = await h.dispatch({
       id: "42",
       application_id: h.env.DISCORD_APPLICATION_ID,
@@ -792,6 +1051,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       message: h.buildDiscordMessageJson(liveV3Updated),
       data: { custom_id: CustomId.encodeSettingButton(), component_type: 2 },
     });
+
     const setModalStr = JSON.stringify(await settingModalRes.json());
     expect(setModalStr).toContain('"type":"user"');
     expect(setModalStr).toContain('"type":"role"');
@@ -814,6 +1074,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
         allowedEditors: [],
       }),
     );
+
     const historyGzip = await Effect.runPromise(Gzip.compress(created.historyBytes));
     const storedHistory = h.storeFile(GistConstants.HISTORY_FILENAME, historyGzip);
     h.messages.set("50001", {
@@ -832,6 +1093,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
         content: "line1\nalice-change",
       }),
     );
+
     const draftB = await Effect.runPromise(
       GistCore.prepareDraft(created.historyBytes, {
         baseHash: created.card.hash,
@@ -845,6 +1107,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       Effect.runPromise(Gzip.compress(draftA.draftBytes)),
       Effect.runPromise(Gzip.compress(draftB.draftBytes)),
     ]);
+
     const attA = h.storeFile(GistConstants.DRAFT_FILENAME, gzipA);
     const attB = h.storeFile(GistConstants.DRAFT_FILENAME, gzipB);
 
@@ -920,8 +1183,15 @@ describe("gistcord modular worker & DO end-to-end", () => {
       ),
     ]);
 
-    const patchA = h.webhookPatches.find((p) => p.token === "tok-race-a")!;
-    const patchB = h.webhookPatches.find((p) => p.token === "tok-race-b")!;
+    const patchA = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-race-a"),
+      "tok-race-a patch",
+    );
+
+    const patchB = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-race-b"),
+      "tok-race-b patch",
+    );
 
     const aCommitted = JSON.stringify(patchA.payload).includes("Committed v2");
     const bCommitted = JSON.stringify(patchB.payload).includes("Committed v2");
@@ -929,14 +1199,27 @@ describe("gistcord modular worker & DO end-to-end", () => {
 
     const loserPatch = aCommitted ? patchB : patchA;
     const expectedLoserContent = aCommitted ? "line1\nbob-change-preserved" : "line1\nalice-change";
-    const expectedWinnerContent = aCommitted ? "line1\nalice-change" : "line1\nbob-change-preserved";
+
+    const expectedWinnerContent = aCommitted
+      ? "line1\nalice-change"
+      : "line1\nbob-change-preserved";
 
     expect(JSON.stringify(loserPatch.payload)).toContain("Stale Conflict");
     expect(loserPatch.files.has("unsaved-draft.txt")).toBe(true);
-    const savedUnsaved = new TextDecoder().decode(loserPatch.files.get("unsaved-draft.txt")!);
+
+    const savedUnsaved = new TextDecoder().decode(
+      requireDefined(loserPatch.files.get("unsaved-draft.txt"), "unsaved-draft.txt"),
+    );
+
     expect(savedUnsaved).toBe(expectedLoserContent);
 
-    const finalGzip = h.messages.get("50001")!.files.get(GistConstants.HISTORY_FILENAME)!;
+    const finalGzip = requireDefined(
+      requireDefined(h.messages.get("50001"), "message 50001").files.get(
+        GistConstants.HISTORY_FILENAME,
+      ),
+      "final history attachment",
+    );
+
     const finalRaw = await Effect.runPromise(Gzip.inflateBounded(finalGzip));
     const finalHead = await Effect.runPromise(GistCore.readHeadForModal(finalRaw));
     expect(finalHead.version).toBe(2);
@@ -946,6 +1229,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
   test("falls back to V1 ephemeral file attachment when blame output exceeds 3800 chars", async () => {
     const h = await createMockHarness();
     const lines = Array.from({ length: 140 }, (_, i) => `const line_${i} = "value_${i}_abcdef";`);
+
     const created = await Effect.runPromise(
       GistCore.createGist({
         title: "Large File",
@@ -958,8 +1242,10 @@ describe("gistcord modular worker & DO end-to-end", () => {
         allowedEditors: [],
       }),
     );
+
     const historyGzip = await Effect.runPromise(Gzip.compress(created.historyBytes));
     const storedHistory = h.storeFile(GistConstants.HISTORY_FILENAME, historyGzip);
+
     const msg: StoredMessage = {
       id: "60001",
       channelId: "100",
@@ -967,6 +1253,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       files: new Map([[GistConstants.HISTORY_FILENAME, historyGzip]]),
       attachmentUrls: new Map([[GistConstants.HISTORY_FILENAME, storedHistory.url]]),
     };
+
     h.messages.set("60001", msg);
 
     await h.dispatch({
@@ -981,7 +1268,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
       data: { custom_id: CustomId.encodeToolSelect(), component_type: 3, values: ["blm"] },
     });
 
-    const patch = h.webhookPatches.find((p) => p.token === "tok-blm-overflow")!;
+    const patch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-blm-overflow"),
+      "tok-blm-overflow patch",
+    );
+
     expect(patch.payload.flags).toBe(Number(DiscordConstants.FLAG_EPHEMERAL.bits));
     expect(patch.files.has("blame-v1.txt")).toBe(true);
   });
@@ -998,15 +1289,17 @@ describe("Gzip streaming bounds and error safety", () => {
     const overLimit = await Effect.runPromise(
       Effect.result(Gzip.inflateBounded(valid, payload.byteLength - 1)),
     );
+
     expect(Result.isFailure(overLimit)).toBe(true);
+
     if (Result.isFailure(overLimit)) {
       expect(overLimit.failure._tag).toBe("DecompressionLimitError");
     }
 
-    const nanLimit = await Effect.runPromise(
-      Effect.result(Gzip.inflateBounded(valid, Number.NaN)),
-    );
+    const nanLimit = await Effect.runPromise(Effect.result(Gzip.inflateBounded(valid, Number.NaN)));
+
     expect(Result.isFailure(nanLimit)).toBe(true);
+
     if (Result.isFailure(nanLimit)) {
       expect(nanLimit.failure._tag).toBe("DecompressionLimitError");
     }
@@ -1014,7 +1307,9 @@ describe("Gzip streaming bounds and error safety", () => {
     const corrupt = await Effect.runPromise(
       Effect.result(Gzip.inflateBounded(new Uint8Array([0x00, 0x01, 0x02, 0x03]))),
     );
+
     expect(Result.isFailure(corrupt)).toBe(true);
+
     if (Result.isFailure(corrupt)) {
       expect(corrupt.failure._tag).toBe("GzipError");
     }
@@ -1022,7 +1317,9 @@ describe("Gzip streaming bounds and error safety", () => {
     const truncated = await Effect.runPromise(
       Effect.result(Gzip.inflateBounded(valid.subarray(0, Math.max(1, valid.byteLength - 6)))),
     );
+
     expect(Result.isFailure(truncated)).toBe(true);
+
     if (Result.isFailure(truncated)) {
       expect(truncated.failure._tag).toBe("GzipError");
     }
@@ -1031,9 +1328,11 @@ describe("Gzip streaming bounds and error safety", () => {
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(Gzip.inflateBounded(valid, payload.byteLength));
         yield* Fiber.interrupt(fiber);
+
         return yield* Fiber.await(fiber);
       }),
     );
-    expect(interruptedExit._tag === "Failure" || interruptedExit._tag === "Success").toBe(true);
+
+    expect(Exit.isFailure(interruptedExit) || Exit.isSuccess(interruptedExit)).toBe(true);
   });
 });

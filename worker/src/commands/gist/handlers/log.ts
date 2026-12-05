@@ -36,17 +36,21 @@ const parseLogSelectValue = (
   raw: string,
 ): Option.Option<{ readonly originMsgId: string; readonly version: number }> => {
   const parts = raw.split(":");
+
   if (parts.length !== 2) {
     return Option.none();
   }
+
   const originMsgId = Option.fromUndefinedOr(parts[0]).pipe(
     Option.filter((s) => /^\d{1,20}$/u.test(s)),
   );
+
   const version = Option.fromUndefinedOr(parts[1]).pipe(
     Option.filter((s) => /^\d+$/u.test(s)),
     Option.map((s) => Number.parseInt(s, 10)),
     Option.filter((n) => Number.isSafeInteger(n) && n >= 1),
   );
+
   return Option.all({ originMsgId, version });
 };
 
@@ -71,15 +75,18 @@ const handleLogSelect = (
             "Invalid Selection",
             "Could not parse the selected commit.",
           );
+
           return;
         }
 
         const channelId = yield* HandlerContext.extractChannelId(interaction);
+
         const { raw } = yield* HandlerContext.loadHistoryByMessageId(
           ctx,
           channelId,
           selectedOpt.value.originMsgId,
         );
+
         const inspected = yield* GistCore.inspectCommit(raw, {
           version: selectedOpt.value.version,
           op: "summary",
@@ -131,12 +138,14 @@ const handleLogActionButton = (
             draftHash: Option.fromNullishOr(prepared.data.draftHash),
             draftBytes: prepared.draftBytes,
           });
+
           if (Option.isNone(draftInfo)) {
             yield* HandlerContext.patchOriginalError(
               ctx,
               "Revert Failed",
               "Could not prepare revert draft payload.",
             );
+
             return;
           }
 
@@ -153,6 +162,7 @@ const handleLogActionButton = (
             [draftFile],
             true,
           );
+
           return;
         }
 

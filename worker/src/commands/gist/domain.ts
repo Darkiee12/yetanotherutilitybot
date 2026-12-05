@@ -6,30 +6,38 @@ import type { User } from "effecord/model/user";
 import { GistConstants } from "./constants";
 
 export const CommitHash = Schema.String.pipe(Schema.brand("CommitHash"));
+
 export type CommitHash = typeof CommitHash.Type;
 
 export const DraftHash = Schema.String.pipe(Schema.brand("DraftHash"));
+
 export type DraftHash = typeof DraftHash.Type;
 
 export const PositiveVersion = Schema.Int.pipe(Schema.brand("PositiveVersion"));
+
 export type PositiveVersion = typeof PositiveVersion.Type;
 
 export const DeadlineChoice = Schema.Literals(["unlimited", "1h", "24h", "7d", "30d"]);
+
 export type DeadlineChoice = typeof DeadlineChoice.Type;
 
 export const ToolAction = Schema.Literals(["adv", "blm", "meta", "raw"]);
+
 export type ToolAction = typeof ToolAction.Type;
 
 export const LogCommitOp = Schema.Literals(["snap", "dprev", "dhead", "rev"]);
+
 export type LogCommitOp = typeof LogCommitOp.Type;
 
 export const PrincipalKind = Schema.Literals(["user", "role"]);
+
 export type PrincipalKind = typeof PrincipalKind.Type;
 
 export const PrincipalSchema = Schema.Struct({
   kind: PrincipalKind,
   id: Schema.String,
 });
+
 export type Principal = typeof PrincipalSchema.Type;
 
 export class PermissionDeniedError extends Data.TaggedError("PermissionDeniedError")<{
@@ -70,13 +78,12 @@ const resolveDeadlineUnix = (
     }),
   );
 
-const hasPermission = (
-  permsOpt: Option.Option<PermissionFlags>,
-  flag: PermissionFlag,
-): boolean => Option.exists(permsOpt, (p) => p.has("Administrator") || p.has(flag));
+const hasPermission = (permsOpt: Option.Option<PermissionFlags>, flag: PermissionFlag): boolean =>
+  Option.exists(permsOpt, (p) => p.has("Administrator") || p.has(flag));
 
 const isModerator = (memberOpt: Option.Option<GuildMember>): boolean => {
   const memberPerms = Option.flatMap(memberOpt, (m) => Option.fromUndefinedOr(m.permissions));
+
   return hasPermission(memberPerms, "ManageMessages");
 };
 
@@ -84,6 +91,7 @@ const checkBotChannelPermissions = (
   appPermissions: PermissionFlags | undefined,
 ): Effect.Effect<void, PermissionDeniedError> => {
   const permsOpt = Option.fromUndefinedOr(appPermissions);
+
   if (!hasPermission(permsOpt, "ViewChannel") || !hasPermission(permsOpt, "ReadMessageHistory")) {
     return Effect.fail(
       new PermissionDeniedError({
@@ -92,6 +100,7 @@ const checkBotChannelPermissions = (
       }),
     );
   }
+
   return Effect.void;
 };
 
@@ -126,6 +135,7 @@ const authorizeEditor = (params: {
   }
 
   const roleIds = extractMemberRoleIds(params.member);
+
   const allowed = Arr.some(params.allowedEditors, (entry) =>
     Match.value(entry.kind).pipe(
       Match.when("user", () => entry.id === userId),
@@ -179,9 +189,11 @@ const resolveMentionables = (
   resolvedOpt: Option.Option<ResolvedData>,
 ): ReadonlyArray<Principal> => {
   const roles = Option.flatMap(resolvedOpt, (r) => Option.fromUndefinedOr(r.roles));
+
   return Arr.map(selectedIds, (rawId): Principal => {
     const id = String(rawId);
     const kind: PrincipalKind = Option.exists(roles, (map) => Rec.has(map, id)) ? "role" : "user";
+
     return { kind, id };
   });
 };

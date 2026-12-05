@@ -40,6 +40,7 @@ const decodeMessageJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Messa
 
 const parseAttachmentIdFromUrl = (url: string): Option.Option<string> => {
   const match = /\/attachments\/\d+\/(\d+)\//u.exec(url);
+
   return Option.fromNullishOr(match).pipe(
     Option.flatMap((groups) => Option.fromNullishOr(groups[1])),
   );
@@ -53,17 +54,21 @@ const findFileInContainerChildren = (
     if (child.type !== ComponentType.enums.File || !child.file.url.startsWith("https://")) {
       return Option.none();
     }
+
     const nameMatch = Option.fromUndefinedOr(child.name).pipe(
       Option.map((n) => n === expectedName),
       Option.getOrElse(() => child.file.url.includes(expectedName)),
     );
+
     if (!nameMatch) {
       return Option.none();
     }
+
     const attachmentId = Option.fromUndefinedOr(child.file.attachmentId).pipe(
       Option.map((id) => String(id)),
       Option.orElse(() => parseAttachmentIdFromUrl(child.file.url)),
     );
+
     return Option.some({
       url: child.file.url,
       attachmentId,
@@ -81,22 +86,27 @@ const findFileInComponents = (
         Option.map((n) => n === expectedName),
         Option.getOrElse(() => component.file.url.includes(expectedName)),
       );
+
       if (!matches) {
         return Option.none();
       }
+
       const attachmentId = Option.fromUndefinedOr(component.file.attachmentId).pipe(
         Option.map((id) => String(id)),
         Option.orElse(() => parseAttachmentIdFromUrl(component.file.url)),
       );
+
       return Option.some({
         url: component.file.url,
         attachmentId,
         filename: Option.getOrElse(Option.fromUndefinedOr(component.name), () => expectedName),
       });
     }
+
     if (component.type === ComponentType.enums.Container) {
       return findFileInContainerChildren(component.components, expectedName);
     }
+
     return Option.none();
   });
 
@@ -107,6 +117,7 @@ const extractFileAttachment = (
   const fromComponents = Option.fromUndefinedOr(message.components).pipe(
     Option.flatMap((comps) => findFileInComponents(comps, expectedName)),
   );
+
   return Option.orElse(fromComponents, () =>
     Arr.findFirst(message.attachments, (att) =>
       att.filename === expectedName
@@ -122,13 +133,16 @@ const extractFileAttachment = (
 
 const parseRetryAfterMs = (response: Response): number => {
   const header = Option.fromNullishOr(response.headers.get("retry-after"));
+
   return Option.match(header, {
     onNone: () => DiscordConstants.FALLBACK_RETRY_AFTER_MS,
     onSome: (raw) => {
       const parsed = Number.parseFloat(raw);
+
       if (!Number.isFinite(parsed) || parsed <= 0) {
         return DiscordConstants.FALLBACK_RETRY_AFTER_MS;
       }
+
       return Math.min(Math.ceil(parsed * 1000), DiscordConstants.MAX_RETRY_AFTER_MS);
     },
   });
@@ -156,8 +170,10 @@ const fetchWithRateLimitRetry = (
       Effect.flatMap((res) => {
         if (res.status === DiscordConstants.STATUS_TOO_MANY_REQUESTS && remaining > 0) {
           const waitMs = parseRetryAfterMs(res);
+
           return sleepMs(waitMs).pipe(Effect.andThen(attempt(remaining - 1)));
         }
+
         if (!res.ok) {
           return Effect.tryPromise({
             try: () => res.text(),
@@ -169,6 +185,7 @@ const fetchWithRateLimitRetry = (
             ),
           );
         }
+
         return Effect.succeed(res);
       }),
     );
@@ -176,21 +193,21 @@ const fetchWithRateLimitRetry = (
   return attempt(DiscordConstants.MAX_RATE_LIMIT_RETRIES);
 };
 
-const buildMultipartForm = (
-  payloadJson: string,
-  files: ReadonlyArray<UploadFile>,
-): FormData => {
+const buildMultipartForm = (payloadJson: string, files: ReadonlyArray<UploadFile>): FormData => {
   const form = new FormData();
   form.set("payload_json", payloadJson);
+
   for (const [idx, upload] of files.entries()) {
     form.set(`files[${idx}]`, upload.data, upload.filename);
   }
+
   return form;
 };
 
 const toUploadBlob = (bytes: Uint8Array, mimeType: string): Blob => {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
+
   return new Blob([copy], { type: mimeType });
 };
 
@@ -215,6 +232,7 @@ const multipartInteractionResponse = (
   encodeResponseBodyJson(reply.body).pipe(
     Effect.map((payloadJson) => {
       const form = buildMultipartForm(payloadJson, reply.files);
+
       return new Response(form, { status: DiscordConstants.STATUS_OK });
     }),
   );
@@ -234,6 +252,7 @@ const getMessage = (params: {
 }): Effect.Effect<Message, DiscordHttpError | Schema.SchemaError> => {
   const base = resolveApiBase(params.apiBase);
   const route = `GET /channels/${params.channelId}/messages/${params.messageId}`;
+
   return fetchWithRateLimitRetry(
     `${base}/channels/${params.channelId}/messages/${params.messageId}`,
     {
@@ -265,6 +284,7 @@ const patchMessageMultipart = (params: {
   const base = resolveApiBase(params.apiBase);
   const route = `PATCH /channels/${params.channelId}/messages/${params.messageId}`;
   const form = buildMultipartForm(params.payloadJson, params.files);
+
   return fetchWithRateLimitRetry(
     `${base}/channels/${params.channelId}/messages/${params.messageId}`,
     {
@@ -296,9 +316,11 @@ const editOriginalResponse = (params: {
   const base = resolveApiBase(params.apiBase);
   const route = "PATCH /webhooks/@original";
   const url = `${base}/webhooks/${params.applicationId}/${params.interactionToken}/messages/@original`;
+
   const filesOpt = Option.fromUndefinedOr(params.files).pipe(
     Option.filter((list) => list.length > 0),
   );
+
   const init: RequestInit = Option.match(filesOpt, {
     onNone: () => ({
       method: "PATCH",
@@ -310,6 +332,7 @@ const editOriginalResponse = (params: {
       body: buildMultipartForm(params.payloadJson, files),
     }),
   });
+
   return fetchWithRateLimitRetry(url, init, route, params.fetcher);
 };
 
@@ -324,9 +347,11 @@ const createFollowupMessage = (params: {
   const base = resolveApiBase(params.apiBase);
   const route = "POST /webhooks/followup";
   const url = `${base}/webhooks/${params.applicationId}/${params.interactionToken}`;
+
   const filesOpt = Option.fromUndefinedOr(params.files).pipe(
     Option.filter((list) => list.length > 0),
   );
+
   const init: RequestInit = Option.match(filesOpt, {
     onNone: () => ({
       method: "POST",
@@ -338,6 +363,7 @@ const createFollowupMessage = (params: {
       body: buildMultipartForm(params.payloadJson, files),
     }),
   });
+
   return fetchWithRateLimitRetry(url, init, route, params.fetcher);
 };
 

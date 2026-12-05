@@ -1,4 +1,5 @@
-import { Array as Arr, Effect, Match, Option, Result, Schema } from "effect";
+import type { Effect } from "effect";
+import { Array as Arr, Match, Option, Result, Schema } from "effect";
 import { Components, EmbedBuilder, ModalBuilder } from "effecord/builders";
 import { InteractionResponse } from "effecord/interactions";
 import {
@@ -8,8 +9,8 @@ import {
   type SelectDefaultValue,
   type SelectOption,
 } from "effecord/model/message";
-import type { RoleId } from "effecord/model/role";
-import type { UserId } from "effecord/model/user";
+import { RoleId } from "effecord/model/role";
+import { UserId } from "effecord/model/user";
 import {
   type CreateInteractionResponseBody,
   EditMessageBody,
@@ -47,11 +48,23 @@ const DEADLINE_OPTIONS: readonly [
   SelectOption,
   SelectOption,
 ] = [
-  Components.selectOption({ label: "Unlimited", value: "unlimited", description: "No edit deadline" }),
+  Components.selectOption({
+    label: "Unlimited",
+    value: "unlimited",
+    description: "No edit deadline",
+  }),
   Components.selectOption({ label: "1 Hour", value: "1h", description: "Lock edits after 1 hour" }),
-  Components.selectOption({ label: "24 Hours", value: "24h", description: "Lock edits after 24 hours" }),
+  Components.selectOption({
+    label: "24 Hours",
+    value: "24h",
+    description: "Lock edits after 24 hours",
+  }),
   Components.selectOption({ label: "7 Days", value: "7d", description: "Lock edits after 7 days" }),
-  Components.selectOption({ label: "30 Days", value: "30d", description: "Lock edits after 30 days" }),
+  Components.selectOption({
+    label: "30 Days",
+    value: "30d",
+    description: "Lock edits after 30 days",
+  }),
 ];
 
 const TOOL_OPTIONS: readonly [SelectOption, SelectOption, SelectOption, SelectOption] = [
@@ -77,18 +90,20 @@ const TOOL_OPTIONS: readonly [SelectOption, SelectOption, SelectOption, SelectOp
   }),
 ];
 
+const decodeUserId = Schema.decodeSync(UserId);
+const decodeRoleId = Schema.decodeSync(RoleId);
+
 const toSelectDefaultValue = (principal: Principal): SelectDefaultValue =>
   Match.value(principal.kind).pipe(
-    Match.when("user", () => Components.userDefaultValue(BigInt(principal.id) as UserId)),
-    Match.when("role", () => Components.roleDefaultValue(BigInt(principal.id) as RoleId)),
+    Match.when("user", () => Components.userDefaultValue(decodeUserId(principal.id))),
+    Match.when("role", () => Components.roleDefaultValue(decodeRoleId(principal.id))),
     Match.exhaustive,
   );
 
 const buildContainer = (
   children: ReadonlyArray<ContainerChildComponent>,
   accentColor: number,
-): MessageComponent =>
-  Result.getOrThrow(Components.containerOf(children, { accentColor }));
+): MessageComponent => Result.getOrThrow(Components.containerOf(children, { accentColor }));
 
 const publicCard = (card: CardRender): MessageComponent =>
   buildContainer(
@@ -203,6 +218,7 @@ const updateModal = (params: {
   readonly defaultMessage: string;
 }): CreateInteractionResponseBody => {
   const modalTitle = `Update ${params.title}`.slice(0, 45);
+
   const modal = ModalBuilder.empty()
     .customId(CustomId.encodeUpdateModal(params.originMsgId, params.baseHash))
     .title(modalTitle)
@@ -231,6 +247,7 @@ const updateModal = (params: {
 
 const settingsModal = (originMsgId: string, head: HeadModal): CreateInteractionResponseBody => {
   const defaultValues = Arr.map(head.allowedEditors, toSelectDefaultValue);
+
   const mentionableOptions =
     defaultValues.length > 0
       ? {
@@ -340,9 +357,11 @@ const revertPreviewComponents = (
   const revertMsg = Option.fromNullishOr(commit.revertMessage).pipe(
     Option.getOrElse(() => `Revert to v${commit.version}`),
   );
+
   const renderedBody = Option.fromNullishOr(commit.renderedBody).pipe(
     Option.getOrElse(() => commit.formattedText),
   );
+
   const header = [
     `### Revert Preview — ${commit.title}`,
     `Target: **v${commit.version}** (\`${commit.hash}\`) -> new commit on HEAD **v${commit.headVersion}** (\`${commit.headHash}\`)`,
@@ -374,10 +393,7 @@ const revertPreviewComponents = (
   ];
 };
 
-const logPageComponents = (
-  originMsgId: string,
-  log: LogPage,
-): ReadonlyArray<MessageComponent> => {
+const logPageComponents = (originMsgId: string, log: LogPage): ReadonlyArray<MessageComponent> => {
   const selectOptions: ReadonlyArray<SelectOption> = Arr.map(log.entries, (entry) =>
     Components.selectOption({
       label: `v${entry.version} (${entry.hash}) — ${entry.message}`.slice(0, 100),
@@ -402,6 +418,7 @@ const logPageComponents = (
         options: selectOptions,
       }),
     );
+
     children.push(Components.actionRow(select));
   }
 
@@ -467,11 +484,15 @@ const ephemeralNoticeComponents = (
   ),
 ];
 
-const rawSourceV1 = (
-  view: FormattedView,
-): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+export interface EmbedWithFilesPayload {
+  readonly embeds: ReadonlyArray<Embed>;
+  readonly files: ReadonlyArray<UploadFile>;
+}
+
+const rawSourceV1 = (view: FormattedView): EmbedWithFilesPayload => {
   const safeBase = view.title.replace(/[^a-zA-Z0-9._-]+/gu, "_").slice(0, 64) || "gist";
   const filename = `${safeBase}.${view.ext}`;
+
   const embed = EmbedBuilder.empty()
     .title(`${view.title} (v${view.version} · ${view.hash})`)
     .description(view.rawContent.slice(0, 4096))
@@ -481,7 +502,9 @@ const rawSourceV1 = (
 
   return {
     embeds: [embed],
-    files: [DiscordClient.makeUploadFile(filename, utf8Encoder.encode(view.rawContent), "text/plain")],
+    files: [
+      DiscordClient.makeUploadFile(filename, utf8Encoder.encode(view.rawContent), "text/plain"),
+    ],
   };
 };
 
@@ -491,7 +514,7 @@ const overflowV1 = (params: {
   readonly filename: string;
   readonly text: string;
   readonly accentColor?: number;
-}): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+}): EmbedWithFilesPayload => {
   const embed = EmbedBuilder.empty()
     .title(params.title)
     .description(params.summary)
@@ -508,9 +531,7 @@ const overflowV1 = (params: {
   };
 };
 
-const staleConflictV1 = (
-  conflict: StaleConflict,
-): { readonly embeds: ReadonlyArray<Embed>; readonly files: ReadonlyArray<UploadFile> } => {
+const staleConflictV1 = (conflict: StaleConflict): EmbedWithFilesPayload => {
   const summary = [
     `HEAD moved from \`${conflict.expectedHash}\` to **v${conflict.headVersion}** (\`${conflict.headHash}\`) by **${conflict.headAuthorName}**.`,
     "Your draft was NOT applied so newer edits were preserved.",
@@ -532,11 +553,16 @@ const diffResponseComponents = (diff: DiffInspect): ReadonlyArray<MessageCompone
   const header = `Diff against \`${diff.baseHash}\` (\`+${diff.added} -${diff.removed}\`)${
     diff.headMoved ? ` — HEAD is now \`${diff.headHash}\`` : ""
   }`;
+
   return ephemeralNoticeComponents(header, diff.diffText, GistConstants.ACCENT_INFO);
 };
 
 const metadataResponseComponents = (meta: MetadataInspect): ReadonlyArray<MessageComponent> =>
-  ephemeralNoticeComponents(`Metadata — ${meta.title}`, meta.formattedText, GistConstants.ACCENT_INFO);
+  ephemeralNoticeComponents(
+    `Metadata — ${meta.title}`,
+    meta.formattedText,
+    GistConstants.ACCENT_INFO,
+  );
 
 const encodeWebhookPatchV2 = (
   components: ReadonlyArray<MessageComponent>,

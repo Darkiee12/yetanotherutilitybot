@@ -1,4 +1,5 @@
-import { Array as Arr, Data, Effect, Option } from "effect";
+import type { Effect, Option } from "effect";
+import { Array as Arr, Data } from "effect";
 import type { Interaction } from "effecord/model/interaction";
 import type { CreateApplicationCommandBody, CreateInteractionResponseBody } from "effecord/rest";
 import type { WorkerEnv } from "./env";
@@ -30,9 +31,7 @@ export interface FeatureModule {
   readonly name: string;
   readonly customIdPrefix: string;
   readonly commands: ReadonlyArray<CreateApplicationCommandBody>;
-  readonly handle: (
-    ctx: FeatureDispatchContext,
-  ) => Effect.Effect<FeatureResponse, unknown>;
+  readonly handle: (ctx: FeatureDispatchContext) => Effect.Effect<FeatureResponse, unknown>;
 }
 
 const makeRegistry = (modules: ReadonlyArray<FeatureModule>) => {
@@ -42,9 +41,7 @@ const makeRegistry = (modules: ReadonlyArray<FeatureModule>) => {
   );
 
   const findByCommand = (commandName: string): Option.Option<FeatureModule> =>
-    Arr.findFirst(modules, (mod) =>
-      Arr.some(mod.commands, (cmd) => cmd.name === commandName),
-    );
+    Arr.findFirst(modules, (mod) => Arr.some(mod.commands, (cmd) => cmd.name === commandName));
 
   const findByCustomId = (customId: string): Option.Option<FeatureModule> =>
     Arr.findFirst(modules, (mod) => customId.startsWith(mod.customIdPrefix));

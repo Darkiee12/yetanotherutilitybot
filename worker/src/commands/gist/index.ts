@@ -46,10 +46,14 @@ const dispatchSlashCommand = (
           Option.map((opt) => opt.name),
         )
       : Option.none<string>();
+
   return Option.match(subcommandOpt, {
     onNone: () =>
       Effect.succeed(
-        HandlerContext.immediateEphemeralError("Unknown Command", "Use `/gist new` to create a gist."),
+        HandlerContext.immediateEphemeralError(
+          "Unknown Command",
+          "Use `/gist new` to create a gist.",
+        ),
       ),
     onSome: (sub) =>
       sub === GistConstants.SUBCOMMAND_NEW
@@ -74,30 +78,39 @@ const dispatchComponent = (
       ),
     onSome: (parsed) =>
       ParsedCustomId.$match(parsed, {
-          UpdateButton: () => EditHandlers.handleUpdateButton(ctx, interaction),
-          EditAgain: ({ originMsgId, baseHash, draftHash }) =>
-            EditHandlers.handleEditAgainButton(ctx, interaction, originMsgId, baseHash, draftHash),
-          Diff: ({ originMsgId }) => EditHandlers.handleDiffButton(ctx, interaction, originMsgId),
-          Commit: ({ originMsgId, draftHash }) =>
-            CommitHandlers.handleCommitButton(ctx, interaction, originMsgId, draftHash),
-          LogPage: ({ page }) => LogHandlers.handleLogPageButton(ctx, interaction, page),
-          LogSelect: () => LogHandlers.handleLogSelect(ctx, interaction),
-          LogAction: ({ originMsgId, version, op }) =>
-            LogHandlers.handleLogActionButton(ctx, interaction, originMsgId, version, op),
-          ToolSelect: () => ToolHandlers.handleToolSelect(ctx, interaction),
-          SettingButton: () => SettingsHandlers.handleSettingButton(ctx, interaction),
-          NewModal: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Action", "Unexpected modal ID on component."),
+        UpdateButton: () => EditHandlers.handleUpdateButton(ctx, interaction),
+        EditAgain: ({ originMsgId, baseHash, draftHash }) =>
+          EditHandlers.handleEditAgainButton(ctx, interaction, originMsgId, baseHash, draftHash),
+        Diff: ({ originMsgId }) => EditHandlers.handleDiffButton(ctx, interaction, originMsgId),
+        Commit: ({ originMsgId, draftHash }) =>
+          CommitHandlers.handleCommitButton(ctx, interaction, originMsgId, draftHash),
+        LogPage: ({ page }) => LogHandlers.handleLogPageButton(ctx, interaction, page),
+        LogSelect: () => LogHandlers.handleLogSelect(ctx, interaction),
+        LogAction: ({ originMsgId, version, op }) =>
+          LogHandlers.handleLogActionButton(ctx, interaction, originMsgId, version, op),
+        ToolSelect: () => ToolHandlers.handleToolSelect(ctx, interaction),
+        SettingButton: () => SettingsHandlers.handleSettingButton(ctx, interaction),
+        NewModal: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Action",
+              "Unexpected modal ID on component.",
             ),
-          UpdateModal: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Action", "Unexpected modal ID on component."),
+          ),
+        UpdateModal: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Action",
+              "Unexpected modal ID on component.",
             ),
-          SettingModal: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Action", "Unexpected modal ID on component."),
+          ),
+        SettingModal: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Action",
+              "Unexpected modal ID on component.",
             ),
+          ),
       }),
   });
 
@@ -112,47 +125,74 @@ const dispatchModal = (
       ),
     onSome: (parsed) =>
       ParsedCustomId.$match(parsed, {
-          NewModal: () => CreateHandlers.handleNewModalSubmit(ctx, interaction),
-          UpdateModal: ({ originMsgId, baseHash }) =>
-            EditHandlers.handleUpdateModalSubmit(ctx, interaction, originMsgId, baseHash),
-          SettingModal: ({ originMsgId }) =>
-            SettingsHandlers.handleSettingModalSubmit(ctx, interaction, originMsgId),
-          UpdateButton: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+        NewModal: () => CreateHandlers.handleNewModalSubmit(ctx, interaction),
+        UpdateModal: ({ originMsgId, baseHash }) =>
+          EditHandlers.handleUpdateModalSubmit(ctx, interaction, originMsgId, baseHash),
+        SettingModal: ({ originMsgId }) =>
+          SettingsHandlers.handleSettingModalSubmit(ctx, interaction, originMsgId),
+        UpdateButton: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
-          EditAgain: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+          ),
+        EditAgain: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
-          Diff: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+          ),
+        Diff: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
-          Commit: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+          ),
+        Commit: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
-          LogPage: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+          ),
+        LogPage: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
-          LogSelect: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+          ),
+        LogSelect: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
-          LogAction: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+          ),
+        LogAction: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
-          ToolSelect: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+          ),
+        ToolSelect: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
-          SettingButton: () =>
-            Effect.succeed(
-              HandlerContext.immediateEphemeralError("Invalid Modal", "Unexpected component ID on modal."),
+          ),
+        SettingButton: () =>
+          Effect.succeed(
+            HandlerContext.immediateEphemeralError(
+              "Invalid Modal",
+              "Unexpected component ID on modal.",
             ),
+          ),
       }),
   });
 

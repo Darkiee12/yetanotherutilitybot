@@ -36,6 +36,7 @@ const handleSettingButton = (
       const msg = Predicate.hasProperty(err, "reason")
         ? String(err.reason)
         : HandlerContext.formatErrorMessage(err);
+
       return Effect.succeed(HandlerContext.immediateEphemeralError("Cannot Open Settings", msg));
     }),
   );
@@ -54,16 +55,21 @@ const handleSettingModalSubmit = (
 
         const fields = ModalFields.from(interaction);
         const title = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_TITLE), () => "");
-        const ext = fields
-          .getText(GistConstants.MODAL_FIELD_EXT)
-          .pipe(Option.map((s) => s.trim()), Option.filter((s) => s.length > 0));
+
+        const ext = fields.getText(GistConstants.MODAL_FIELD_EXT).pipe(
+          Option.map((s) => s.trim()),
+          Option.filter((s) => s.length > 0),
+        );
+
         const deadlineChoice = fields
           .getStringSelect(GistConstants.MODAL_FIELD_DEADLINE)
           .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
+
         const selectedEditors = Option.getOrElse(
           fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
           () => [],
         );
+
         const allowedEditors = GistAuth.resolveMentionables(
           selectedEditors,
           Option.fromUndefinedOr(interaction.data.resolved),
@@ -84,28 +90,28 @@ const handleSettingModalSubmit = (
         });
 
         yield* LockResponse.$match(result, {
-            SettingsUpdated: ({ card }) =>
-              HandlerContext.patchOriginalV2(
-                ctx,
-                GistPayloads.ephemeralNoticeComponents(
-                  "Settings Updated",
-                  `Updated settings for **${card.title}** (\`${card.ext}\`).`,
-                  GistConstants.ACCENT_PREVIEW,
-                ),
+          SettingsUpdated: ({ card }) =>
+            HandlerContext.patchOriginalV2(
+              ctx,
+              GistPayloads.ephemeralNoticeComponents(
+                "Settings Updated",
+                `Updated settings for **${card.title}** (\`${card.ext}\`).`,
+                GistConstants.ACCENT_PREVIEW,
               ),
-            Committed: ({ card }) =>
-              HandlerContext.patchOriginalV2(
-                ctx,
-                GistPayloads.ephemeralNoticeComponents(
-                  "Updated",
-                  `Updated **${card.title}**.`,
-                  GistConstants.ACCENT_PREVIEW,
-                ),
+            ),
+          Committed: ({ card }) =>
+            HandlerContext.patchOriginalV2(
+              ctx,
+              GistPayloads.ephemeralNoticeComponents(
+                "Updated",
+                `Updated **${card.title}**.`,
+                GistConstants.ACCENT_PREVIEW,
               ),
-            StaleConflict: ({ conflict }) =>
-              HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
-            Rejected: ({ message: reason }) =>
-              HandlerContext.patchOriginalError(ctx, "Settings Rejected", reason),
+            ),
+          StaleConflict: ({ conflict }) =>
+            HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
+          Rejected: ({ message: reason }) =>
+            HandlerContext.patchOriginalError(ctx, "Settings Rejected", reason),
         });
       }),
       "Settings Update Failed",

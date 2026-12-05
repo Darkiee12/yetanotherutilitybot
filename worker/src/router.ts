@@ -50,35 +50,35 @@ const serializeFeatureResponse = (
   executionCtx: Option.Option<RouterExecutionContext>,
 ): Effect.Effect<Response, Schema.SchemaError> =>
   FeatureResponse.$match(result, {
-      Json: ({ body }) =>
-        encodeResponseBodyJson(body).pipe(
-          Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
+    Json: ({ body }) =>
+      encodeResponseBodyJson(body).pipe(
+        Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
+      ),
+    Multipart: ({ body, files }) => DiscordClient.multipartInteractionResponse({ body, files }),
+    Deferred: ({ ack, followup }) =>
+      encodeResponseBodyJson(ack).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            const safeFollowup = followup.pipe(
+              Effect.catch((err) => Effect.logError("Deferred interaction error", err)),
+              Effect.catchDefect((defect) =>
+                Effect.logError("Deferred interaction defect", defect),
+              ),
+            );
+
+            const task = Effect.runPromise(safeFollowup);
+            Option.match(executionCtx, {
+              onNone: () => {
+                void task;
+              },
+              onSome: (ctx) => {
+                ctx.waitUntil(task);
+              },
+            });
+          }),
         ),
-      Multipart: ({ body, files }) =>
-        DiscordClient.multipartInteractionResponse({ body, files }),
-      Deferred: ({ ack, followup }) =>
-        encodeResponseBodyJson(ack).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              const safeFollowup = followup.pipe(
-                Effect.catch((err) => Effect.logError("Deferred interaction error", err)),
-                Effect.catchDefect((defect) =>
-                  Effect.logError("Deferred interaction defect", defect),
-                ),
-              );
-              const task = Effect.runPromise(safeFollowup);
-              Option.match(executionCtx, {
-                onNone: () => {
-                  void task;
-                },
-                onSome: (ctx) => {
-                  ctx.waitUntil(task);
-                },
-              });
-            }),
-          ),
-          Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
-        ),
+        Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
+      ),
   });
 
 const dispatchInteraction = (
@@ -93,7 +93,9 @@ const dispatchInteraction = (
       encodeResponseBodyJson({ type: InteractionCallbackType.enums.Pong }).pipe(
         Effect.map((encoded) => DiscordClient.jsonResponse(encoded, DiscordConstants.STATUS_OK)),
         Effect.catch(() =>
-          Effect.succeed(jsonError("Internal Server Error", DiscordConstants.STATUS_INTERNAL_ERROR)),
+          Effect.succeed(
+            jsonError("Internal Server Error", DiscordConstants.STATUS_INTERNAL_ERROR),
+          ),
         ),
       ),
     ),

@@ -26,12 +26,14 @@ const handleCommitButton = (
           message,
           GistConstants.DRAFT_FILENAME,
         );
+
         if (Option.isNone(draftAttOpt)) {
           yield* HandlerContext.patchOriginalError(
             ctx,
             "Draft Expired",
             "Could not find draft.gistcord on the ephemeral preview. Please open Update again.",
           );
+
           return;
         }
 
@@ -39,6 +41,7 @@ const handleCommitButton = (
           onNone: () => [],
           onSome: (m) => Arr.map(m.roles, (roleId) => String(roleId)),
         });
+
         const memberIsModerator = GistAuth.isModerator(actor.member);
 
         const result = yield* GistLock.commit(ctx.env, {
@@ -55,28 +58,28 @@ const handleCommitButton = (
         });
 
         yield* LockResponse.$match(result, {
-            Committed: ({ card }) =>
-              HandlerContext.patchOriginalV2(
-                ctx,
-                GistPayloads.ephemeralNoticeComponents(
-                  `Committed v${card.version}`,
-                  `Updated **${card.title}** to \`${card.hash}\` (${card.commitMessage}).`,
-                  GistConstants.ACCENT_PREVIEW,
-                ),
+          Committed: ({ card }) =>
+            HandlerContext.patchOriginalV2(
+              ctx,
+              GistPayloads.ephemeralNoticeComponents(
+                `Committed v${card.version}`,
+                `Updated **${card.title}** to \`${card.hash}\` (${card.commitMessage}).`,
+                GistConstants.ACCENT_PREVIEW,
               ),
-            StaleConflict: ({ conflict }) =>
-              HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
-            SettingsUpdated: ({ card }) =>
-              HandlerContext.patchOriginalV2(
-                ctx,
-                GistPayloads.ephemeralNoticeComponents(
-                  "Updated",
-                  `Updated **${card.title}**.`,
-                  GistConstants.ACCENT_PREVIEW,
-                ),
+            ),
+          StaleConflict: ({ conflict }) =>
+            HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
+          SettingsUpdated: ({ card }) =>
+            HandlerContext.patchOriginalV2(
+              ctx,
+              GistPayloads.ephemeralNoticeComponents(
+                "Updated",
+                `Updated **${card.title}**.`,
+                GistConstants.ACCENT_PREVIEW,
               ),
-            Rejected: ({ message: reason }) =>
-              HandlerContext.patchOriginalError(ctx, "Commit Rejected", reason),
+            ),
+          Rejected: ({ message: reason }) =>
+            HandlerContext.patchOriginalError(ctx, "Commit Rejected", reason),
         });
       }),
       "Commit Failed",

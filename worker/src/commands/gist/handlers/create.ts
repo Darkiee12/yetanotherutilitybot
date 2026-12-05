@@ -35,6 +35,7 @@ const handleNewModalSubmit = (
     const permCheck = yield* GistAuth.checkBotChannelPermissions(interaction.appPermissions).pipe(
       Effect.option,
     );
+
     if (Option.isNone(permCheck)) {
       return HandlerContext.immediateEphemeralError(
         "Missing Bot Permissions",
@@ -45,21 +46,28 @@ const handleNewModalSubmit = (
     const actor = yield* HandlerContext.extractActor(interaction);
     const fields = ModalFields.from(interaction);
     const title = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_TITLE), () => "");
-    const ext = fields
-      .getText(GistConstants.MODAL_FIELD_EXT)
-      .pipe(Option.map((s) => s.trim()), Option.filter((s) => s.length > 0));
+
+    const ext = fields.getText(GistConstants.MODAL_FIELD_EXT).pipe(
+      Option.map((s) => s.trim()),
+      Option.filter((s) => s.length > 0),
+    );
+
     const content = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_CONTENT), () => "");
+
     const deadlineChoice = fields
       .getStringSelect(GistConstants.MODAL_FIELD_DEADLINE)
       .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
+
     const selectedEditors = Option.getOrElse(
       fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
       () => [],
     );
+
     const allowedEditors = GistAuth.resolveMentionables(
       selectedEditors,
       Option.fromUndefinedOr(interaction.data.resolved),
     );
+
     const now = HandlerContext.nowUnixSec();
     const deadline = GistAuth.resolveDeadlineUnix(deadlineChoice, now, Option.none());
 
@@ -83,9 +91,7 @@ const handleNewModalSubmit = (
     });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(
-        HandlerContext.immediateEphemeralError("Could Not Create Gist", String(err)),
-      ),
+      Effect.succeed(HandlerContext.immediateEphemeralError("Could Not Create Gist", String(err))),
     ),
   );
 

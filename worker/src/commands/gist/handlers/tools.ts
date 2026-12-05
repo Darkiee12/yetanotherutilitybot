@@ -31,10 +31,12 @@ const handleToolSelect = (
             "Invalid Tool",
             "Unknown tool option selected.",
           );
+
           return;
         }
 
         const message = yield* HandlerContext.extractMessage(interaction);
+
         const { raw, gzipBytes } = yield* HandlerContext.loadHistoryFromMessage(
           message,
           ctx.fetcher,
@@ -44,6 +46,7 @@ const handleToolSelect = (
           Match.when("adv", () =>
             Effect.gen(function* () {
               const view = yield* GistCore.inspectAdvanceView(raw);
+
               if (view.inlineOk) {
                 yield* HandlerContext.patchOriginalV2(
                   ctx,
@@ -68,6 +71,7 @@ const handleToolSelect = (
           Match.when("blm", () =>
             Effect.gen(function* () {
               const view = yield* GistCore.inspectBlame(raw);
+
               if (view.inlineOk) {
                 yield* HandlerContext.patchOriginalV2(
                   ctx,

@@ -21,6 +21,7 @@ export const LockCommitRequestSchema = Schema.Struct({
   memberIsModerator: Schema.Boolean,
   timestamp: Schema.Number,
 });
+
 export type LockCommitRequest = typeof LockCommitRequestSchema.Type;
 
 export const LockSettingsRequestSchema = Schema.Struct({
@@ -34,6 +35,7 @@ export const LockSettingsRequestSchema = Schema.Struct({
   allowedEditors: Schema.Array(PrincipalSchema),
   timestamp: Schema.Number,
 });
+
 export type LockSettingsRequest = typeof LockSettingsRequestSchema.Type;
 
 export const LockResponseSchema = Schema.Union([
@@ -42,7 +44,9 @@ export const LockResponseSchema = Schema.Union([
   Schema.TaggedStruct("SettingsUpdated", { card: CardRenderSchema }),
   Schema.TaggedStruct("Rejected", { code: Schema.String, message: Schema.String }),
 ]);
+
 export type LockResponse = typeof LockResponseSchema.Type;
+
 export const LockResponse = Data.taggedEnum<LockResponse>();
 
 export class GistLockError extends Data.TaggedError("GistLockError")<{
@@ -53,9 +57,11 @@ export class GistLockError extends Data.TaggedError("GistLockError")<{
 const decodeCommitRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(LockCommitRequestSchema),
 );
+
 const decodeSettingsRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(LockSettingsRequestSchema),
 );
+
 const encodeLockResponse = Schema.encodeEffect(Schema.fromJsonString(LockResponseSchema));
 const decodeLockResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(LockResponseSchema));
 
@@ -69,15 +75,18 @@ const checkEditorAccess = (params: {
   readonly nowUnixSec: number;
 }): Option.Option<{ readonly code: string; readonly message: string }> => {
   const isAdmin = params.authorId === params.createdById || params.memberIsModerator;
+
   if (Option.isSome(params.deadline) && params.nowUnixSec > params.deadline.value && !isAdmin) {
     return Option.some({
       code: "DEADLINE_EXPIRED",
       message: "The edit deadline for this gist has passed.",
     });
   }
+
   if (params.allowedEditors.length === 0 || isAdmin) {
     return Option.none();
   }
+
   const permitted = params.allowedEditors.some((entry) =>
     Match.value(entry.kind).pipe(
       Match.when("user", () => entry.id === params.authorId),
@@ -85,6 +94,7 @@ const checkEditorAccess = (params: {
       Match.exhaustive,
     ),
   );
+
   return permitted
     ? Option.none()
     : Option.some({
@@ -111,6 +121,7 @@ const executeCommitLocked = (
       liveMessage,
       GistConstants.HISTORY_FILENAME,
     );
+
     if (Option.isNone(historyAttOpt)) {
       return LockResponse.Rejected({
         code: "HISTORY_MISSING",
@@ -120,16 +131,8 @@ const executeCommitLocked = (
 
     const [liveHistoryGzip, draftGzip] = yield* Effect.all(
       [
-        AttachmentCache.fetch(
-          historyAttOpt.value.url,
-          historyAttOpt.value.attachmentId,
-          fetcher,
-        ),
-        AttachmentCache.fetch(
-          req.draftUrl,
-          Option.fromNullishOr(req.draftAttachmentId),
-          fetcher,
-        ),
+        AttachmentCache.fetch(historyAttOpt.value.url, historyAttOpt.value.attachmentId, fetcher),
+        AttachmentCache.fetch(req.draftUrl, Option.fromNullishOr(req.draftAttachmentId), fetcher),
       ],
       { concurrency: "unbounded" },
     );
@@ -143,6 +146,7 @@ const executeCommitLocked = (
     );
 
     const head = yield* GistCore.readHeadForModal(liveHistoryRaw);
+
     const denial = checkEditorAccess({
       authorId: req.authorId,
       memberRoleIds: req.memberRoleIds,
@@ -152,6 +156,7 @@ const executeCommitLocked = (
       deadline: Option.fromNullishOr(head.deadline),
       nowUnixSec: req.timestamp,
     });
+
     if (Option.isSome(denial)) {
       return LockResponse.Rejected({ code: denial.value.code, message: denial.value.message });
     }
@@ -164,8 +169,7 @@ const executeCommitLocked = (
     });
 
     return yield* CommitOutcome.$match(outcome, {
-      StaleConflict: ({ conflict }) =>
-        Effect.succeed(LockResponse.StaleConflict({ conflict })),
+      StaleConflict: ({ conflict }) => Effect.succeed(LockResponse.StaleConflict({ conflict })),
       Committed: ({ card, historyBytes }) =>
         Effect.gen(function* () {
           const compressed = yield* Gzip.compress(historyBytes);
@@ -179,6 +183,7 @@ const executeCommitLocked = (
             files: [DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed)],
             fetcher,
           });
+
           return LockResponse.Committed({ card });
         }),
     });
@@ -211,6 +216,7 @@ const executeSettingsLocked = (
       liveMessage,
       GistConstants.HISTORY_FILENAME,
     );
+
     if (Option.isNone(historyAttOpt)) {
       return LockResponse.Rejected({
         code: "HISTORY_MISSING",
@@ -223,6 +229,7 @@ const executeSettingsLocked = (
       historyAttOpt.value.attachmentId,
       fetcher,
     );
+
     const liveHistoryRaw = yield* Gzip.inflateBounded(
       liveHistoryGzip,
       GistConstants.MAX_DECOMPRESSED_BYTES,
@@ -230,6 +237,7 @@ const executeSettingsLocked = (
 
     const head = yield* GistCore.readHeadForModal(liveHistoryRaw);
     const isAdmin = req.actorId === head.createdById || req.actorIsModerator;
+
     if (!isAdmin) {
       return LockResponse.Rejected({
         code: "FORBIDDEN",
@@ -280,7 +288,7 @@ export class GistLockDO {
   private readonly fetcher?: typeof fetch;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(_state: DurableObjectState, env: WorkerEnv, fetcher?: typeof fetch) {
+  constructor(_state: DurableObjectState | undefined, env: WorkerEnv, fetcher?: typeof fetch) {
     this.env = env;
     this.fetcher = fetcher;
   }
@@ -291,6 +299,7 @@ export class GistLockDO {
       () => undefined,
       () => undefined,
     );
+
     return run;
   }
 
@@ -314,6 +323,7 @@ export class GistLockDO {
             Effect.flatMap(encodeLockResponse),
           ),
         );
+
         return DiscordClient.jsonResponse(result, DiscordConstants.STATUS_OK);
       });
     }
@@ -334,6 +344,7 @@ export class GistLockDO {
             Effect.flatMap(encodeLockResponse),
           ),
         );
+
         return DiscordClient.jsonResponse(result, DiscordConstants.STATUS_OK);
       });
     }
@@ -349,10 +360,11 @@ const sendLockRequest = (
   env: WorkerEnv,
   originMsgId: string,
   url: string,
-  payload: unknown,
+  payload: LockCommitRequest | LockSettingsRequest,
 ): Effect.Effect<LockResponse, GistLockError> =>
   Effect.gen(function* () {
     const stub = env.GIST_LOCK.get(env.GIST_LOCK.idFromName(originMsgId));
+
     const response = yield* Effect.tryPromise({
       try: () =>
         stub.fetch(url, {
@@ -362,20 +374,21 @@ const sendLockRequest = (
         }),
       catch: (cause) => new GistLockError({ reason: "Durable Object RPC failed", cause }),
     });
+
     const text = yield* Effect.tryPromise({
       try: () => response.text(),
       catch: (cause) => new GistLockError({ reason: "Failed to read DO response", cause }),
     });
+
     return yield* decodeLockResponse(text).pipe(
-      Effect.mapError((cause) => new GistLockError({ reason: "Invalid DO response schema", cause })),
+      Effect.mapError(
+        (cause) => new GistLockError({ reason: "Invalid DO response schema", cause }),
+      ),
     );
   });
 
 export const GistLock = {
-  commit: (
-    env: WorkerEnv,
-    req: LockCommitRequest,
-  ): Effect.Effect<LockResponse, GistLockError> =>
+  commit: (env: WorkerEnv, req: LockCommitRequest): Effect.Effect<LockResponse, GistLockError> =>
     sendLockRequest(env, req.originMsgId, GistConstants.DO_COMMIT_PATH, req),
   updateSettings: (
     env: WorkerEnv,
