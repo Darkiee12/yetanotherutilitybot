@@ -91,6 +91,40 @@ const isWebhookExpiredApiError = (error: DiscordApiError): boolean =>
   error.status === DiscordConstants.STATUS_NOT_FOUND ||
   error.body.code === DiscordConstants.DISCORD_ERROR_UNKNOWN_WEBHOOK;
 
+const logRestError = (
+  route: string,
+  err: DiscordLayerError,
+  webhookRoute: boolean,
+): Effect.Effect<void> => {
+  if (err instanceof DiscordApiError) {
+    const details = {
+      route,
+      method: err.method,
+      endpointRoute: err.route,
+      status: err.status,
+      code: err.body.code,
+      message: err.body.message,
+      errors: err.body.errors,
+    };
+
+    return webhookRoute && isWebhookExpiredApiError(err)
+      ? Effect.logWarning("Discord webhook expired", details)
+      : Effect.logError("Discord API error", details);
+  }
+
+  if (Schema.isSchemaError(err)) {
+    return Effect.logError("Discord REST schema error", {
+      route,
+      message: err.message,
+    });
+  }
+
+  return Effect.logError("Discord REST transport error", {
+    route,
+    message: Predicate.isError(err) ? err.message : String(err),
+  });
+};
+
 const mapBotRestError = (
   route: string,
   err: DiscordLayerError,
@@ -285,6 +319,7 @@ const getMessage = (params: {
     return yield* rest.messages.get({ channelId, messageId });
   }).pipe(
     Effect.provide(makeRestLayer(params)),
+    Effect.tapError((err) => logRestError(route, err, false)),
     Effect.mapError((err) => mapBotRestError(route, err)),
   );
 };
@@ -313,6 +348,7 @@ const patchMessageMultipart = (params: {
     });
   }).pipe(
     Effect.provide(makeRestLayer(params)),
+    Effect.tapError((err) => logRestError(route, err, false)),
     Effect.mapError((err) => mapBotRestError(route, err)),
   );
 };
@@ -333,6 +369,7 @@ const getOriginalMessage = (params: {
     return yield* rest.interactions.getOriginalResponse({ applicationId, token });
   }).pipe(
     Effect.provide(makeRestLayer(params)),
+    Effect.tapError((err) => logRestError(route, err, true)),
     Effect.mapError((err) => mapWebhookRestError(route, err)),
   );
 };
@@ -360,6 +397,7 @@ const patchOriginalMessage = (params: {
     });
   }).pipe(
     Effect.provide(makeRestLayer(params)),
+    Effect.tapError((err) => logRestError(route, err, true)),
     Effect.mapError((err) => mapWebhookRestError(route, err)),
   );
 };
@@ -400,6 +438,7 @@ const editOriginalResponse = (params: {
     });
   }).pipe(
     Effect.provide(makeRestLayer(params)),
+    Effect.tapError((err) => logRestError(route, err, true)),
     Effect.mapError((err) => mapWebhookRestError(route, err)),
   );
 };
@@ -440,6 +479,7 @@ const createFollowupMessage = (params: {
     });
   }).pipe(
     Effect.provide(makeRestLayer(params)),
+    Effect.tapError((err) => logRestError(route, err, true)),
     Effect.mapError((err) => mapWebhookRestError(route, err)),
   );
 };

@@ -165,12 +165,18 @@ const handleRequest = (
     );
 
     if (!verified.ok) {
-      return Match.value(verified.err).pipe(
+      return yield* Match.value(verified.err).pipe(
         Match.tagsExhaustive({
           InteractionVerificationError: () =>
-            jsonError("Unauthorized", DiscordConstants.STATUS_UNAUTHORIZED),
-          SchemaError: () =>
-            jsonError("Invalid interaction payload", DiscordConstants.STATUS_BAD_REQUEST),
+            Effect.succeed(jsonError("Unauthorized", DiscordConstants.STATUS_UNAUTHORIZED)),
+          SchemaError: (schemaErr) =>
+            Effect.logError("Interaction schema decode failed", {
+              message: schemaErr.message,
+            }).pipe(
+              Effect.as(
+                jsonError("Invalid interaction payload", DiscordConstants.STATUS_BAD_REQUEST),
+              ),
+            ),
         }),
       );
     }
