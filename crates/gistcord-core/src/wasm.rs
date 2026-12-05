@@ -16,7 +16,7 @@ use crate::dto::{
     CommitDraftRequest, CommitInspectData, CommitInspectOp, CreateGistRequest, DiffInspectData,
     DraftModalData, FormattedViewData, HeadModalData, InspectCommitRequest, InspectLogRequest,
     InspectMetadataRequest, LogPageData, MetadataInspectData, PrepareDraftData,
-    PrepareDraftRequest, UpdateSettingsRequest, WasmResponse,
+    PrepareDraftRequest, RenderPublicCardRequest, UpdateSettingsRequest, WasmResponse,
 };
 use crate::error::CoreError;
 use crate::render::Renderer;
@@ -81,7 +81,7 @@ pub fn create_gist_impl(req_json: &str) -> Result<(WasmResponse, Vec<u8>), CoreE
         payload_bytes: content.as_bytes(),
     };
 
-    let card = Renderer::public_card(&meta_ref, &head_ref, 1, content.as_str())?;
+    let card = Renderer::public_card(&meta_ref, &head_ref, 1, content.as_str(), req.timestamp)?;
 
     let history = HistoryFile {
         metadata: Metadata {
@@ -179,6 +179,7 @@ pub fn prepare_draft_impl(
         &preview_header,
         header.commit_count.saturating_add(1),
         content.as_str(),
+        head.timestamp,
     )?;
 
     let base_hash = if head_moved {
@@ -298,7 +299,13 @@ pub fn commit_draft_impl(
         payload_kind: PayloadKind::Keyframe,
         payload_bytes: draft.content.as_bytes(),
     };
-    let card = Renderer::public_card(&metadata, &new_head_ref, new_count, draft.content.as_str())?;
+    let card = Renderer::public_card(
+        &metadata,
+        &new_head_ref,
+        new_count,
+        draft.content.as_str(),
+        req.timestamp,
+    )?;
     Ok((WasmResponse::Card { card }, Some(out_bytes)))
 }
 
@@ -345,9 +352,31 @@ pub fn update_settings_impl(
     };
     let commit_count =
         u32::try_from(history.commits.len()).map_err(|_| CoreError::LengthOverflow)?;
-    let card = Renderer::public_card(&meta_ref, &head_ref, commit_count, head_content)?;
+    let card = Renderer::public_card(
+        &meta_ref,
+        &head_ref,
+        commit_count,
+        head_content,
+        req.now_unix.unwrap_or(head.timestamp),
+    )?;
     let out_bytes = HistoryArchive::encode(&history)?;
     Ok((WasmResponse::Card { card }, out_bytes))
+}
+
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
+pub fn render_public_card_impl(
+    history_bytes: &[u8],
+    req_json: &str,
+) -> Result<WasmResponse, CoreError> {
+    let req: RenderPublicCardRequest = serde_json::from_str(req_json)?;
+    let (_, metadata, commits) = HistoryArchive::scan_headers(history_bytes)?;
+    let head = commits.first().ok_or(CoreError::EmptyHistory)?;
+    let head_content = ReverseDelta::decode_keyframe(head.payload_bytes)?;
+    let commit_count = u32::try_from(commits.len()).map_err(|_| CoreError::LengthOverflow)?;
+    let card = Renderer::public_card(&metadata, head, commit_count, head_content, req.now_unix)?;
+    Ok(WasmResponse::Card { card })
 }
 
 /// # Errors
@@ -696,6 +725,15 @@ pub fn commit_draft(history_bytes: &[u8], draft_bytes: &[u8], req_json: &str) ->
 pub fn update_settings(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
     match update_settings_impl(history_bytes, req_json) {
         Ok((resp, bytes)) => pack_output(&resp, Some(&bytes)),
+        Err(err) => pack_output(&error_response(&err), None),
+    }
+}
+
+#[wasm_bindgen]
+#[must_use]
+pub fn render_public_card(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
+    match render_public_card_impl(history_bytes, req_json) {
+        Ok(resp) => pack_output(&resp, None),
         Err(err) => pack_output(&error_response(&err), None),
     }
 }

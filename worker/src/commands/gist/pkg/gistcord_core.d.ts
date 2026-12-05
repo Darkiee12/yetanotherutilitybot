@@ -23,6 +23,8 @@ export function read_draft_for_modal(draft_bytes: Uint8Array | number[]): Uint8A
 
 export function read_head_for_modal(history_bytes: Uint8Array | number[]): Uint8Array;
 
+export function render_public_card(history_bytes: Uint8Array | number[], req_json: string): Uint8Array;
+
 export function update_settings(history_bytes: Uint8Array | number[], req_json: string): Uint8Array;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -40,6 +42,7 @@ export interface InitOutput {
     readonly prepare_draft: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly read_draft_for_modal: (a: number, b: number, c: number) => void;
     readonly read_head_for_modal: (a: number, b: number, c: number) => void;
+    readonly render_public_card: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly update_settings: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;

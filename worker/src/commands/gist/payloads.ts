@@ -131,6 +131,7 @@ const publicCard = (card: CardRender): MessageComponent =>
         Components.primaryButton({
           customId: CustomId.encodeUpdateButton(),
           label: "Update",
+          disabled: card.isReadOnly,
         }),
         Components.secondaryButton({
           customId: CustomId.encodeLogPage(0),
@@ -168,6 +169,15 @@ const encodePublicCardPatchJson = (card: CardRender): Effect.Effect<string, Sche
     flags: DiscordConstants.FLAG_COMPONENTS_V2,
     allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
     attachments: [],
+  });
+
+const encodePublicCardInPlacePatchJson = (
+  card: CardRender,
+): Effect.Effect<string, Schema.SchemaError> =>
+  encodeEditWebhookJson({
+    components: [publicCard(card)],
+    flags: DiscordConstants.FLAG_COMPONENTS_V2,
+    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
   });
 
 const newModal = (surface: GistSurface): CreateInteractionResponseBody => {
@@ -733,6 +743,7 @@ export const GistPayloads = {
   publicCard,
   publicCardReplyBody,
   encodePublicCardPatchJson,
+  encodePublicCardInPlacePatchJson,
   newModal,
   updateModal,
   settingsModal,

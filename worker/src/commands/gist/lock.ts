@@ -460,6 +460,7 @@ const executeSettingsLocked = (
       ext: Option.fromNullishOr(req.ext),
       deadline: nextDeadline,
       allowedEditors: req.allowedEditors,
+      nowUnix: req.timestamp,
     });
 
     const compressed = yield* Gzip.compress(updated.historyBytes);

@@ -10,14 +10,15 @@ use gistcord_core::domain::{
 use gistcord_core::dto::{
     CommitDraftRequest, CommitInspectOp, CreateGistRequest, InspectCommitRequest,
     InspectLogRequest, InspectMetadataRequest, PrepareDraftRequest, PrincipalDto, PrincipalKindDto,
-    UpdateSettingsRequest, WasmResponse,
+    RenderPublicCardRequest, UpdateSettingsRequest, WasmResponse,
 };
 use gistcord_core::error::CoreError;
 use gistcord_core::render::Renderer;
 use gistcord_core::wasm::{
     commit_draft_impl, create_gist_impl, inspect_advance_view_impl, inspect_blame_impl,
     inspect_commit_impl, inspect_diff_impl, inspect_log_impl, inspect_metadata_impl,
-    prepare_draft_impl, read_draft_for_modal_impl, read_head_for_modal_impl, update_settings_impl,
+    prepare_draft_impl, read_draft_for_modal_impl, read_head_for_modal_impl,
+    render_public_card_impl, update_settings_impl,
 };
 use proptest::prelude::*;
 
@@ -345,6 +346,7 @@ fn log_commit_inspect_revert_and_settings_flow() -> TestResult {
             kind: PrincipalKindDto::Role,
             id: "999999".to_owned(),
         }],
+        now_unix: Some(1_700_000_030),
     };
     let (set_resp, h4) = update_settings_impl(&h3, &serde_json::to_string(&set_req)?)?;
     let WasmResponse::Card { card: set_card } = set_resp else {
@@ -622,5 +624,111 @@ fn draft_v2_anchor_roundtrip_and_bounds_validation() -> TestResult {
         DraftArchive::decode(&bad_flags),
         Err(CoreError::InvalidDraftFlags(2))
     );
+    Ok(())
+}
+
+#[test]
+fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn std::error::Error>> {
+    let create_no_deadline = CreateGistRequest {
+        title: "Deploy Checklist".to_owned(),
+        ext: Some("txt".to_owned()),
+        content: "step 1\nstep 2".to_owned(),
+        author_id: "111222333".to_owned(),
+        author_name: "_alice".to_owned(),
+        timestamp: 1_700_000_000,
+        deadline: None,
+        allowed_editors: Vec::new(),
+    };
+    let (resp1, hist1) = create_gist_impl(&serde_json::to_string(&create_no_deadline)?)?;
+    let WasmResponse::Card { card: card1 } = resp1 else {
+        return Err(format!("unexpected: {resp1:?}").into());
+    };
+    assert!(!card1.is_read_only);
+    assert_eq!(
+        card1.header_text,
+        format!(
+            "**Deploy Checklist** (`txt`)\n-# <@111222333>: Create Deploy Checklist.txt\n-# **v1** · `{}`",
+            card1.hash
+        )
+    );
+    assert!(!card1.header_text.starts_with("# "));
+    assert!(!card1.header_text.contains("Created by"));
+    assert!(!card1.header_text.contains("Last Updated"));
+    assert!(!card1.header_text.contains(":F>"));
+
+    let create_with_deadline = CreateGistRequest {
+        title: "Timed Note".to_owned(),
+        ext: Some("md".to_owned()),
+        content: "hello".to_owned(),
+        author_id: "111222333".to_owned(),
+        author_name: "_alice".to_owned(),
+        timestamp: 1_700_000_000,
+        deadline: Some(1_700_003_600),
+        allowed_editors: Vec::new(),
+    };
+    let (resp2, hist2) = create_gist_impl(&serde_json::to_string(&create_with_deadline)?)?;
+    let WasmResponse::Card { card: active_card } = resp2 else {
+        return Err(format!("unexpected: {resp2:?}").into());
+    };
+    assert!(!active_card.is_read_only);
+    assert!(
+        active_card
+            .header_text
+            .ends_with(" · Locks <t:1700003600:R>")
+    );
+
+    let lazy_resp = render_public_card_impl(
+        &hist2,
+        &serde_json::to_string(&RenderPublicCardRequest {
+            now_unix: 1_700_003_601,
+        })?,
+    )?;
+    let WasmResponse::Card {
+        card: read_only_card,
+    } = lazy_resp
+    else {
+        return Err(format!("unexpected: {lazy_resp:?}").into());
+    };
+    assert!(read_only_card.is_read_only);
+    assert_eq!(read_only_card.version, 1);
+    assert_eq!(read_only_card.commit_count, 1);
+    assert!(read_only_card.header_text.ends_with(" · Read-only"));
+
+    let unlock_req = UpdateSettingsRequest {
+        title: "Timed Note".to_owned(),
+        ext: Some("md".to_owned()),
+        deadline: Some(1_700_007_200),
+        allowed_editors: Vec::new(),
+        now_unix: Some(1_700_003_605),
+    };
+    let (unlock_resp, hist3) = update_settings_impl(&hist2, &serde_json::to_string(&unlock_req)?)?;
+    let WasmResponse::Card {
+        card: unlocked_card,
+    } = unlock_resp
+    else {
+        return Err(format!("unexpected: {unlock_resp:?}").into());
+    };
+    assert!(!unlocked_card.is_read_only);
+    assert!(
+        unlocked_card
+            .header_text
+            .ends_with(" · Locks <t:1700007200:R>")
+    );
+
+    let meta_resp = inspect_metadata_impl(&hist1, r#"{"gzipBytes":100}"#)?;
+    let WasmResponse::MetadataInspect { data: meta } = meta_resp else {
+        return Err(format!("unexpected: {meta_resp:?}").into());
+    };
+    assert!(
+        meta.formatted_text
+            .contains("**Created:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
+    );
+    assert!(
+        meta.formatted_text
+            .contains("**Last Updated:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
+    );
+    assert!(meta.formatted_text.contains("**Top Contributors:**"));
+
+    let _ = hist3;
     Ok(())
 }

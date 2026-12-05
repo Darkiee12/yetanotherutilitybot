@@ -280,15 +280,26 @@ const createHybridHarness = async () => {
 
           const prev = messages.get(originMsgId);
 
+          const replacesAttachments =
+            parsed.files.size > 0 || Object.hasOwn(parsed.payload, "attachments");
+
           const updated: StoredMessage = {
             id: originMsgId,
             channelId: prev?.channelId ?? "200",
             payload: parsed.payload,
-            files: parsed.files,
-            attachmentUrls: parsed.attachmentUrls,
+            files: replacesAttachments ? parsed.files : (prev?.files ?? parsed.files),
+            attachmentUrls: replacesAttachments
+              ? parsed.attachmentUrls
+              : (prev?.attachmentUrls ?? parsed.attachmentUrls),
           };
 
           messages.set(originMsgId, updated);
+          webhookPatches.push({
+            token,
+            payload: parsed.payload,
+            files: parsed.files,
+            attachmentUrls: parsed.attachmentUrls,
+          });
 
           return new Response(JSON.stringify(buildDiscordMessageJson(updated)), {
             status: 200,
@@ -451,6 +462,7 @@ const createHybridHarness = async () => {
     webhookPatches,
     webhookFollowups,
     dispatch,
+    storeFile,
     registerPublicMessageFromMultipart,
     buildDiscordMessageJson,
     makeEphemeralMessage,
@@ -1550,5 +1562,252 @@ describe("Hybrid Guild + User-Install architecture", () => {
     expect(JSON.stringify(expiredPatch.payload)).toContain("my precious unsaved draft");
     expect(expiredPatch.files.has("unsaved-draft.txt")).toBe(true);
     expect(draftExpData.content).toContain("unsaved expired work");
+  });
+
+  test("renders compact public card header, lazy-flips expired gist to Read-only preserving history.gistcord, unlocks via Setting, and keeps full Metadata", async () => {
+    const h = await createHybridHarness();
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const aliceUser = {
+      id: "1001",
+      username: "alice",
+      discriminator: "0000",
+      global_name: "Alice",
+      avatar: null,
+    };
+
+    const noDeadlineRes = await h.dispatch({
+      id: "401",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 5,
+      token: "tok-compact-nodl",
+      version: 1,
+      channel_id: "200",
+      context: 2,
+      authorizing_integration_owners: { "1": "1001" },
+      user: aliceUser,
+      data: {
+        custom_id: CustomId.encodeNew(),
+        components: [
+          {
+            type: 18,
+            label: "Title",
+            component: { type: 4, custom_id: "title", value: "Compact Doc" },
+          },
+          {
+            type: 18,
+            label: "Extension",
+            component: { type: 4, custom_id: "ext", value: "txt" },
+          },
+          {
+            type: 18,
+            label: "Content",
+            component: { type: 4, custom_id: "content", value: "alpha\nbeta\n" },
+          },
+        ],
+      },
+    });
+
+    const noDlForm = await noDeadlineRes.clone().formData();
+    const noDlRaw = noDlForm.get("payload_json");
+    const noDlJson = Predicate.isString(noDlRaw) ? noDlRaw : "";
+    const noDlMsg = await h.registerPublicMessageFromMultipart("9100", "200", noDeadlineRes);
+    expect(noDlJson).toContain("**Compact Doc** (`txt`)");
+    expect(noDlJson).toContain("-# <@1001>: Create Compact Doc.txt");
+    expect(noDlJson).toContain("-# **v1** · `");
+    expect(noDlJson).not.toContain("# Compact Doc");
+    expect(noDlJson).not.toContain("Created by");
+    expect(noDlJson).not.toContain("Locks <t:");
+    expect(noDlJson).not.toContain("Read-only");
+
+    const activeRes = await h.dispatch({
+      id: "402",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 5,
+      token: "tok-compact-active",
+      version: 1,
+      channel_id: "200",
+      context: 2,
+      authorizing_integration_owners: { "1": "1001" },
+      user: aliceUser,
+      data: {
+        custom_id: CustomId.encodeNew(),
+        components: [
+          {
+            type: 18,
+            label: "Title",
+            component: { type: 4, custom_id: "title", value: "Timed Doc" },
+          },
+          {
+            type: 18,
+            label: "Content",
+            component: { type: 4, custom_id: "content", value: "timed\n" },
+          },
+          {
+            type: 18,
+            label: "Edit Deadline",
+            component: { type: 3, custom_id: "deadline", values: ["1h"] },
+          },
+        ],
+      },
+    });
+
+    const activeForm = await activeRes.clone().formData();
+    const activeRaw = activeForm.get("payload_json");
+    const activeJson = Predicate.isString(activeRaw) ? activeRaw : "";
+    await h.registerPublicMessageFromMultipart("9102", "200", activeRes);
+    expect(activeJson).toContain(" · Locks <t:");
+    expect(activeJson).not.toContain("Read-only");
+
+    const expiredGist = await Effect.runPromise(
+      GistCore.createGist({
+        title: "Expired Doc",
+        ext: Option.some("txt"),
+        content: "locked content\n",
+        authorId: "1001",
+        authorName: "alice",
+        timestamp: nowSec - 7200,
+        deadline: Option.some(nowSec - 60),
+        allowedEditors: [],
+      }),
+    );
+
+    const expiredGzip = await Effect.runPromise(Gzip.compress(expiredGist.historyBytes));
+    const storedExpired = h.storeFile(GistConstants.HISTORY_FILENAME, expiredGzip);
+
+    const expiredStoredMsg = {
+      id: "9101",
+      channelId: "200",
+      payload: {},
+      files: new Map([[GistConstants.HISTORY_FILENAME, expiredGzip]]),
+      attachmentUrls: new Map([[GistConstants.HISTORY_FILENAME, storedExpired.url]]),
+    };
+
+    h.messages.set("9101", expiredStoredMsg);
+    h.tokenToOriginMsgId.set("tok-lazy-flip", "9101");
+
+    const lazyRes = await h.dispatch({
+      id: "403",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-lazy-flip",
+      version: 1,
+      channel_id: "200",
+      context: 2,
+      authorizing_integration_owners: { "1": "1001" },
+      user: aliceUser,
+      message: h.buildDiscordMessageJson(expiredStoredMsg),
+      data: {
+        custom_id: CustomId.encodeUpdateButton(),
+        component_type: 2,
+      },
+    });
+
+    expect(lazyRes.status).toBe(200);
+
+    const lazyAck = Schema.decodeUnknownSync(Schema.Struct({ type: Schema.Finite }))(
+      await lazyRes.json(),
+    );
+
+    expect(lazyAck.type).toBe(6);
+
+    const lazyPatch = requireOption(
+      Option.fromUndefinedOr(h.webhookPatches.find((p) => p.token === "tok-lazy-flip")),
+      "lazy flip patch",
+    );
+
+    expect(Object.hasOwn(lazyPatch.payload, "attachments")).toBe(false);
+    const lazyPatchJson = JSON.stringify(lazyPatch.payload);
+    expect(lazyPatchJson).toContain(" · Read-only");
+    expect(lazyPatchJson).toContain(
+      '"label":"Update","disabled":true,"type":2,"style":1,"custom_id":"gist:upd"',
+    );
+
+    const lazyFollowup = requireOption(
+      Option.fromUndefinedOr(h.webhookFollowups.find((f) => f.token === "tok-lazy-flip")),
+      "lazy flip followup",
+    );
+
+    expect(JSON.stringify(lazyFollowup.payload)).toContain("Edit Deadline Passed");
+
+    const liveAfterFlip = requireOption(
+      Option.fromUndefinedOr(h.messages.get("9101")),
+      "live message after flip",
+    );
+
+    expect(liveAfterFlip.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
+
+    h.tokenToOriginMsgId.set("tok-unlock-setting", "9101");
+
+    await h.dispatch({
+      id: "404",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 5,
+      token: "tok-unlock-setting",
+      version: 1,
+      channel_id: "200",
+      context: 2,
+      authorizing_integration_owners: { "1": "1001" },
+      user: aliceUser,
+      data: {
+        custom_id: CustomId.encodeSettingModal("9101"),
+        components: [
+          {
+            type: 18,
+            label: "Title",
+            component: { type: 4, custom_id: "title", value: "Expired Doc" },
+          },
+          {
+            type: 18,
+            label: "Extension",
+            component: { type: 4, custom_id: "ext", value: "txt" },
+          },
+          {
+            type: 18,
+            label: "Edit Deadline",
+            component: { type: 3, custom_id: "deadline", values: ["unlimited"] },
+          },
+        ],
+      },
+    });
+
+    const unlockPatch = requireOption(
+      Option.fromUndefinedOr(h.webhookPatches.find((p) => p.token === "tok-unlock-setting")),
+      "unlock setting patch",
+    );
+
+    const unlockJson = JSON.stringify(unlockPatch.payload);
+    expect(unlockJson).not.toContain("Read-only");
+    expect(unlockJson).toContain(
+      '"label":"Update","disabled":false,"type":2,"style":1,"custom_id":"gist:upd"',
+    );
+
+    await h.dispatch({
+      id: "405",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-meta-check",
+      version: 1,
+      channel_id: "200",
+      context: 2,
+      authorizing_integration_owners: { "1": "1001" },
+      user: aliceUser,
+      message: h.buildDiscordMessageJson(noDlMsg),
+      data: {
+        custom_id: CustomId.encodeToolSelect(),
+        component_type: 3,
+        values: ["meta"],
+      },
+    });
+
+    const metaPatch = requireOption(
+      Option.fromUndefinedOr(h.webhookPatches.find((p) => p.token === "tok-meta-check")),
+      "metadata patch",
+    );
+
+    const metaJson = JSON.stringify(metaPatch.payload);
+    expect(metaJson).toContain("**Created:** <@1001> `alice@1001` at <t:");
+    expect(metaJson).toContain("**Last Updated:** <@1001> `alice@1001` at <t:");
+    expect(metaJson).toContain("**Top Contributors:**");
   });
 });
