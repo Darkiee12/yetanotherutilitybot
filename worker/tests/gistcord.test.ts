@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Effect, Option } from "effect";
-import { PermissionBitSet } from "effecord/model/permission";
+import { Effect, Fiber, Option, Result } from "effect";
+import { Permission } from "effecord/model/permission";
 import type { WorkerEnv } from "@/env";
 import { botRegistry } from "@/index";
 import { BotRouter } from "@/router";
@@ -312,9 +312,9 @@ const makeMember = (id: string, username: string, roles: string[] = [], permissi
   permissions,
 });
 
-const VIEW_ONLY_PERMS = String(new PermissionBitSet({ bits: 0n }).add("ViewChannel").bits);
+const VIEW_ONLY_PERMS = String(new Permission({ bits: 0n }).add("ViewChannel").bits);
 const BOT_FULL_PERMS = String(
-  new PermissionBitSet({ bits: 0n }).add("ViewChannel").add("ReadMessageHistory").bits,
+  new Permission({ bits: 0n }).add("ViewChannel").add("ReadMessageHistory").bits,
 );
 
 describe("gistcord modular worker & DO end-to-end", () => {
@@ -984,5 +984,55 @@ describe("gistcord modular worker & DO end-to-end", () => {
     const patch = h.webhookPatches.find((p) => p.token === "tok-blm-overflow")!;
     expect(patch.payload.flags).toBe(Number(DiscordConstants.FLAG_EPHEMERAL.bits));
     expect(patch.files.has("blame-v1.txt")).toBe(true);
+  });
+});
+
+describe("Gzip streaming bounds and error safety", () => {
+  test("handles corrupt, truncated, exact-limit, over-limit, NaN-limit, and interrupted inputs cleanly", async () => {
+    const payload = new TextEncoder().encode("gistcord-payload-0123456789".repeat(10));
+    const valid = await Effect.runPromise(Gzip.compress(payload));
+
+    const exact = await Effect.runPromise(Gzip.inflateBounded(valid, payload.byteLength));
+    expect(exact).toEqual(payload);
+
+    const overLimit = await Effect.runPromise(
+      Effect.result(Gzip.inflateBounded(valid, payload.byteLength - 1)),
+    );
+    expect(Result.isFailure(overLimit)).toBe(true);
+    if (Result.isFailure(overLimit)) {
+      expect(overLimit.failure._tag).toBe("DecompressionLimitError");
+    }
+
+    const nanLimit = await Effect.runPromise(
+      Effect.result(Gzip.inflateBounded(valid, Number.NaN)),
+    );
+    expect(Result.isFailure(nanLimit)).toBe(true);
+    if (Result.isFailure(nanLimit)) {
+      expect(nanLimit.failure._tag).toBe("DecompressionLimitError");
+    }
+
+    const corrupt = await Effect.runPromise(
+      Effect.result(Gzip.inflateBounded(new Uint8Array([0x00, 0x01, 0x02, 0x03]))),
+    );
+    expect(Result.isFailure(corrupt)).toBe(true);
+    if (Result.isFailure(corrupt)) {
+      expect(corrupt.failure._tag).toBe("GzipError");
+    }
+
+    const truncated = await Effect.runPromise(
+      Effect.result(Gzip.inflateBounded(valid.subarray(0, Math.max(1, valid.byteLength - 6)))),
+    );
+    expect(Result.isFailure(truncated)).toBe(true);
+    if (Result.isFailure(truncated)) {
+      expect(truncated.failure._tag).toBe("GzipError");
+    }
+
+    const interrupted = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(Gzip.inflateBounded(valid, payload.byteLength));
+        return yield* Fiber.interrupt(fiber);
+      }),
+    );
+    expect(interrupted).toBeDefined();
   });
 });
