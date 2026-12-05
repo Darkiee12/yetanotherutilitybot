@@ -1,11 +1,11 @@
 import { Effect, Match, Option, Schema } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import { ComponentType } from "effecord/model/message";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { GistConstants } from "../constants";
-import { ToolAction } from "../domain";
-import { GistPayloads } from "../payloads";
-import { GistCore } from "../wasm";
+import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { GistConstants } from "@/commands/gist/constants";
+import { ToolAction } from "@/commands/gist/domain";
+import { GistPayloads } from "@/commands/gist/payloads";
+import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const decodeToolAction = Schema.decodeUnknownOption(ToolAction);

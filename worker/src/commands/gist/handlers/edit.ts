@@ -4,14 +4,14 @@ import type {
   MessageComponentInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { DiscordClient } from "../../../shared/discord";
-import { Gzip } from "../../../shared/gzip";
-import { GistConstants } from "../constants";
-import type { CommitHash, DraftHash } from "../domain";
-import { GistAuth } from "../domain";
-import { GistPayloads } from "../payloads";
-import { GistCore } from "../wasm";
+import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { DiscordClient } from "@/shared/discord";
+import { Gzip } from "@/shared/gzip";
+import { GistConstants } from "@/commands/gist/constants";
+import type { CommitHash, DraftHash } from "@/commands/gist/domain";
+import { GistAuth } from "@/commands/gist/domain";
+import { GistPayloads } from "@/commands/gist/payloads";
+import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const handleUpdateButton = (
@@ -45,12 +45,11 @@ const handleUpdateButton = (
     };
   }).pipe(
     Effect.catch((err) => {
-      const msg =
-        Predicate.isObject(err) && "reason" in err
-          ? String((err as { readonly reason: unknown }).reason)
-          : Predicate.isObject(err) && "deadline" in err
-            ? "The edit deadline for this gist has passed."
-            : HandlerContext.formatErrorMessage(err);
+      const msg = Predicate.hasProperty(err, "reason")
+        ? String(err.reason)
+        : Predicate.hasProperty(err, "deadline")
+          ? "The edit deadline for this gist has passed."
+          : HandlerContext.formatErrorMessage(err);
       return Effect.succeed(HandlerContext.immediateEphemeralError("Cannot Edit Gist", msg));
     }),
   );

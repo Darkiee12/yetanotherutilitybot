@@ -381,7 +381,7 @@ const commitDraft = (
   },
 ): Effect.Effect<CommitOutcome, WasmCoreError | WasmDecodeError> =>
   invoke(() => commit_draft(historyBytes, draftBytes, JSON.stringify(req))).pipe(
-    Effect.flatMap(({ envelope, binary }) => {
+    Effect.flatMap(({ envelope, binary }): Effect.Effect<CommitOutcome, WasmDecodeError> => {
       if (envelope.kind === "card") {
         return Effect.succeed<CommitOutcome>({
           _tag: "Committed",

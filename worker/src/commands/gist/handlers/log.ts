@@ -1,14 +1,14 @@
 import { Effect, Match, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import { ComponentType } from "effecord/model/message";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { DiscordClient } from "../../../shared/discord";
-import { Gzip } from "../../../shared/gzip";
-import { GistConstants } from "../constants";
-import type { LogCommitOp, PositiveVersion } from "../domain";
-import { GistAuth } from "../domain";
-import { GistPayloads } from "../payloads";
-import { GistCore } from "../wasm";
+import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { DiscordClient } from "@/shared/discord";
+import { Gzip } from "@/shared/gzip";
+import { GistConstants } from "@/commands/gist/constants";
+import type { LogCommitOp, PositiveVersion } from "@/commands/gist/domain";
+import { GistAuth } from "@/commands/gist/domain";
+import { GistPayloads } from "@/commands/gist/payloads";
+import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
 const handleLogPageButton = (

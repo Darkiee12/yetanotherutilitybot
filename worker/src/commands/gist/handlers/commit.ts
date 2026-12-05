@@ -1,12 +1,12 @@
-import { Array as Arr, Effect, Match, Option } from "effect";
+import { Array as Arr, Effect, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
-import type { FeatureDispatchContext, FeatureResponse } from "../../../registry";
-import { DiscordConstants } from "../../../shared/constants";
-import { DiscordClient } from "../../../shared/discord";
-import { GistConstants } from "../constants";
-import type { DraftHash } from "../domain";
-import { GistLock } from "../lock";
-import { GistPayloads } from "../payloads";
+import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { DiscordConstants } from "@/shared/constants";
+import { DiscordClient } from "@/shared/discord";
+import { GistConstants } from "@/commands/gist/constants";
+import type { DraftHash } from "@/commands/gist/domain";
+import { GistLock, LockResponse } from "@/commands/gist/lock";
+import { GistPayloads } from "@/commands/gist/payloads";
 import { HandlerContext } from "./context";
 
 const handleCommitButton = (
@@ -60,8 +60,7 @@ const handleCommitButton = (
           timestamp: HandlerContext.nowUnixSec(),
         });
 
-        yield* Match.value(result).pipe(
-          Match.tagsExhaustive({
+        yield* LockResponse.$match(result, {
             Committed: ({ card }) =>
               HandlerContext.patchOriginalV2(
                 ctx,
@@ -84,8 +83,7 @@ const handleCommitButton = (
               ),
             Rejected: ({ message: reason }) =>
               HandlerContext.patchOriginalError(ctx, "Commit Rejected", reason),
-          }),
-        );
+        });
       }),
       "Commit Failed",
     ),
