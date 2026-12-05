@@ -1,51 +1,39 @@
 # AGENTS.md — Yet Another Utility Bot
 
-Modular, multi-feature Discord utility bot running on Cloudflare Workers (TypeScript + Effect v4 + `effecord`), with optional Rust WASM crates under `crates/`.
+Multi-feature Discord utility bot on Cloudflare Workers (TypeScript + Effect v4 + `effecord`) with optional Rust WASM cores.
 
 ## Commands
 
 Run from repo root unless noted:
 
-- Install deps: `bun install` (inside `worker/`)
-- Typecheck: `bun run typecheck` (inside `worker/`)
-- Lint: `bun run lint` (inside `worker/`)
-- Worker tests: `bun run test` (inside `worker/`)
-- Deploy dry-run: `bunx wrangler deploy --dry-run` (inside `worker/`)
+- Worker typecheck: `bun --cwd worker run typecheck`
+- Worker lint: `bun --cwd worker run lint`
+- Worker tests: `bun --cwd worker run test`
+- Deploy dry-run: `bun --cwd worker exec wrangler deploy --dry-run`
 - Build WASM: `./scripts/build-wasm.sh`
 - Rust checks: `cargo test && cargo clippy --all-targets -- -D warnings`
 
-## Architecture & Boundaries
+## Authoritative Context & Progressive Disclosure
 
-- `worker/src/commands/<feature>/` — self-contained feature modules (command definition, handlers, payloads, `constants.ts`, optional Durable Object / WASM bridge). Follow `worker/src/commands/gist/` as the canonical layout.
-- `worker/src/registry.ts` — central feature registry consumed by both `router.ts` and `scripts/register-commands.ts`.
-- `worker/src/router.ts` & `worker/src/shared/` — strictly feature-agnostic. Never import from `commands/*` inside `shared/` or `router.ts`.
-- `worker/src/index.ts` — Worker `fetch` entrypoint and re-exports for any feature Durable Object classes required by Wrangler.
-- `crates/<feature>-core/` — pure synchronous Rust crates compiled to `wasm32-unknown-unknown`. Do not hand-edit generated `pkg/` artifacts; rebuild with `./scripts/build-wasm.sh`.
+- Follow `worker/src/commands/gist/` as the canonical feature module layout.
+- Check `worker/node_modules/effect` and installed `effecord` exports before writing any helper, schema, or Discord constant. Never assume Effect v3 APIs or duplicate upstream types.
+- Load matching project skills under `.agents/skills/` before deep work on Effect v4 patterns, Rust WASM cores, or adding a new feature.
+- Mechanical style rules (zero comments, strict types, no nullish comparisons, panic-free Rust) are enforced by `oxlint`, `tsconfig.json`, and `clippy`—fix violations at the source rather than disabling rules.
 
-## Conventions
+## Architecture Invariants (Hard Rules)
 
-- **Zero comments:** No `//`, `/* */`, `///`, or `/** */` comments in `.ts` or `.rs` files.
-- **Verify Effect v4 & `effecord` first:** Inspect `worker/node_modules/effect` and the installed `effecord` package before creating helpers, types, or Discord constants. Never assume Effect v3 APIs or duplicate upstream exports.
-- **Type-driven TS (Effect as Rust):**
-  - Parse untrusted inputs once at boundaries into branded/tagged types (`Schema.Brand`, `Schema.TaggedStruct`, `Data.TaggedEnum`, `Data.TaggedClass`, `Schema.TaggedError`). Do not re-validate parsed domain types downstream.
-  - Use `Schema.Literals` / `Data.TaggedEnum` + `Match.exhaustive` instead of raw literal unions (`type X = "A" | "B"`).
-  - Never write `=== undefined`, `!== undefined`, `=== null`, `!== null`, or `== null` in `worker/src/`. Use Effect `Option`, `Array`, and `Record` APIs.
-  - No `any`, `@ts-ignore`, or unsafe casts.
-- **Namespace-first APIs:** Export cohesive module namespaces (`CustomId.parse(...)`, `Gzip.inflateBounded(...)`) rather than flat verbose function names (`parseGistCustomId(...)`).
-- **No magic literals:** Centralize protocol flags, bitmasks, limits, and prefixes in `worker/src/shared/constants.ts`, `worker/src/commands/<feature>/constants.ts`, or `crates/<feature>-core/src/constants.rs`.
-- **Cloudflare & Discord runtime rules:**
-  - Every component/modal `custom_id` must be prefixed with `<feature>:` (`<= 100` chars).
-  - Load `.wasm` statically as a precompiled `WebAssembly.Module` via `initSync({ module })`.
-  - Wrap Durable Object critical sections that span `await fetch()` in an explicit in-memory FIFO promise queue.
-  - Pass `allowed_mentions: { parse: [] }` on messages containing user-supplied text.
-- **Rust crates:** One coarse `Uint8Array` + JSON FFI crossing per request (no `serde-wasm-bindgen`). Offload gzip to Workers' Web `CompressionStream`. Enforce `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` outside tests.
+- **Strict feature isolation:** `worker/src/router.ts` and `worker/src/shared/` must never import from `worker/src/commands/*`. Register new features only in `worker/src/registry.ts` (and re-export any Durable Object class from `worker/src/index.ts`).
+- **Custom ID namespacing:** Every component/modal `custom_id` must start with `<feature>:` and fit within Discord's 100-char limit.
+- **Cloudflare runtime traps:**
+  - Load `.wasm` statically as a precompiled `WebAssembly.Module` via `initSync({ module })`; never instantiate from fetched bytes.
+  - Durable Object input gates do not lock across `await fetch()`. Wrap any DO critical section spanning Discord REST calls in an explicit in-memory FIFO promise queue.
+  - `caches.default` is a silent no-op on `*.workers.dev`; key immutable assets by synthetic URLs and tolerate cache misses.
+- **Discord safety:** Pass `allowed_mentions: { parse: [] }` whenever rendering user text. Modals cannot be deferred (< 3s response).
+- **WASM FFI:** Keep to one coarse `Uint8Array` + JSON call per request; keep gzip in Workers' Web `CompressionStream`. Never hand-edit generated `pkg/` files.
 
-## Adding a New Feature
+## Reviewability & Execution Discipline
 
-1. Create `worker/src/commands/<feature>/` with a `<feature>:` `custom_id` prefix.
-2. Register the module in `worker/src/registry.ts`.
-3. If adding a Durable Object or WASM crate, re-export the DO from `worker/src/index.ts`, add bindings to `worker/wrangler.jsonc`, and add the crate to root `Cargo.toml`.
-
-## Before Finishing
-
-Run `cargo test`, `cargo clippy --all-targets -- -D warnings` (if Rust changed), `bun run typecheck`, `bun run lint`, `bun run test`, and `bunx wrangler deploy --dry-run`. Do not ship with comments or failing checks.
+- **Design for human review:** Keep modules small and namespace-first (`Module.action(...)` over verbose flat functions). Parse untrusted inputs once into domain types at boundaries; do not re-validate downstream. Put magic numbers, flags, and limits in `constants.ts` / `constants.rs`.
+- **Surgical changes:** Touch only files required by the task. Preserve existing public interfaces and report unrelated bugs instead of refactoring opportunistically.
+- **Verify and push back:** Inspect code and run checks before proposing fixes. If a user suggestion conflicts with root cause, Discord API limits, or Effect v4 / Workers constraints, state the conflict directly before implementing.
+- **Definition of done:** All relevant checks above pass cleanly with zero skipped tests, no disabled lints, and a concise report of files changed, commands run, and remaining risks.
