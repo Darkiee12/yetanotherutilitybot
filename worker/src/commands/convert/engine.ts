@@ -1,4 +1,4 @@
-import { Data, Option } from "effect";
+import { Data, Option, RegExp as EffectRegExp, String as Str } from "effect";
 import { PairParser, PairQuery } from "./parser";
 import { UnitConversion, Units } from "./units";
 import type { AnyUnit, SameDimensionPair } from "./units";
@@ -26,9 +26,30 @@ export type ConversionOutcome = Data.TaggedEnum<{
     readonly from: AnyUnit;
     readonly to: AnyUnit;
   };
+  readonly InvalidValueType: {
+    readonly raw: string;
+    readonly expected: string;
+  };
 }>;
 
 export const ConversionOutcome = Data.taggedEnum<ConversionOutcome>();
+
+const FINITE_NUMBER_REGEX = EffectRegExp.RegExp(
+  "^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$",
+  "u",
+);
+
+const parseFiniteNumber = (raw: string): Option.Option<number> => {
+  const cleaned = Str.trim(raw).replaceAll("_", "").replaceAll(",", "");
+
+  if (cleaned.length === 0 || Option.isNone(Str.match(FINITE_NUMBER_REGEX)(cleaned))) {
+    return Option.none();
+  }
+
+  const parsed = Number(cleaned);
+
+  return Number.isFinite(parsed) ? Option.some(parsed) : Option.none();
+};
 
 const toBaseValue = (unit: AnyUnit, value: number): number =>
   UnitConversion.$match(unit.conversion, {
@@ -116,6 +137,7 @@ const convert = (value: number, rawPair: string): ConversionOutcome =>
   });
 
 export const ConvertEngine = {
+  parseFiniteNumber,
   convertPair,
   convert,
 } as const;

@@ -1,8 +1,12 @@
 import { Array as Arr, Option, Order, String as Str } from "effect";
+import { BaseCatalog } from "./base";
+import type { BaseDefinition } from "./base";
 import { ConvertConstants } from "./constants";
 import { CurrencyCatalog } from "./currency";
 import type { CurrencyDefinition } from "./currency";
 import { PairParser, PairQuery } from "./parser";
+import { TimeZoneCatalog } from "./timezone";
+import type { TimeZoneEntry } from "./timezone";
 import { Units } from "./units";
 import type { AnyUnit } from "./units";
 
@@ -29,6 +33,22 @@ const toCurrencyChoice = (
   to: CurrencyDefinition,
 ): AutocompleteChoice => ({
   name: `${from.code} -> ${to.code} (${from.name} to ${to.name})`.slice(
+    0,
+    ConvertConstants.AUTOCOMPLETE_LABEL_MAX,
+  ),
+  value: `${from.code} -> ${to.code}`,
+});
+
+const toBaseChoice = (from: BaseDefinition, to: BaseDefinition): AutocompleteChoice => ({
+  name: `${from.code} -> ${to.code} (${from.name} to ${to.name})`.slice(
+    0,
+    ConvertConstants.AUTOCOMPLETE_LABEL_MAX,
+  ),
+  value: `${from.code} -> ${to.code}`,
+});
+
+const toTimeZoneChoice = (from: TimeZoneEntry, to: TimeZoneEntry): AutocompleteChoice => ({
+  name: `${from.label} -> ${to.label} (${from.name} to ${to.name})`.slice(
     0,
     ConvertConstants.AUTOCOMPLETE_LABEL_MAX,
   ),
@@ -98,6 +118,16 @@ const resolveDefaultChoice = (
         Option.map(([from, to]) => toCurrencyChoice(from, to)),
       ),
     ),
+    Option.orElse(() =>
+      Option.all([BaseCatalog.lookup(fromCode), BaseCatalog.lookup(toCode)]).pipe(
+        Option.map(([from, to]) => toBaseChoice(from, to)),
+      ),
+    ),
+    Option.orElse(() =>
+      Option.all([TimeZoneCatalog.lookup(fromCode), TimeZoneCatalog.lookup(toCode)]).pipe(
+        Option.map(([from, to]) => toTimeZoneChoice(from, to)),
+      ),
+    ),
   );
 
 const defaultChoices = (): ReadonlyArray<AutocompleteChoice> =>
@@ -130,8 +160,41 @@ const targetsForCurrency = (
   return Arr.map(ranked, (to) => toCurrencyChoice(from, to));
 };
 
+const targetsForBase = (
+  from: BaseDefinition,
+  rightLower: string,
+): ReadonlyArray<AutocompleteChoice> => {
+  const compatible = Arr.filter(BaseCatalog.compatibleTargets(from), (to) =>
+    BaseCatalog.matchesQuery(to, rightLower),
+  );
+
+  const ranked = Arr.sort(compatible, BaseCatalog.orderByScore(rightLower));
+
+  return Arr.map(ranked, (to) => toBaseChoice(from, to));
+};
+
+const targetsForTimeZone = (
+  from: TimeZoneEntry,
+  rightLower: string,
+): ReadonlyArray<AutocompleteChoice> => {
+  const compatible = Arr.filter(TimeZoneCatalog.compatibleTargets(from), (to) =>
+    TimeZoneCatalog.matchesQuery(to, rightLower),
+  );
+
+  const ranked = Arr.sort(compatible, TimeZoneCatalog.orderByScore(rightLower));
+
+  return Arr.map(ranked, (to) => toTimeZoneChoice(from, to));
+};
+
 const suggestForSingle = (left: string): ReadonlyArray<AutocompleteChoice> => {
   const currencySources = CurrencyCatalog.search(left).slice(
+    0,
+    ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT,
+  );
+
+  const baseSources = BaseCatalog.search(left).slice(0, ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT);
+
+  const tzSources = TimeZoneCatalog.search(left).slice(
     0,
     ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT,
   );
@@ -139,9 +202,11 @@ const suggestForSingle = (left: string): ReadonlyArray<AutocompleteChoice> => {
   const unitSources = searchUnits(left).slice(0, ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT);
 
   const currencyChoices = Arr.flatMap(currencySources, (from) => targetsForCurrency(from, ""));
+  const baseChoices = Arr.flatMap(baseSources, (from) => targetsForBase(from, ""));
+  const tzChoices = Arr.flatMap(tzSources, (from) => targetsForTimeZone(from, ""));
   const unitChoices = Arr.flatMap(unitSources, (from) => targetsForUnit(from, ""));
 
-  return dedupeAndCap([...currencyChoices, ...unitChoices]);
+  return dedupeAndCap([...currencyChoices, ...baseChoices, ...tzChoices, ...unitChoices]);
 };
 
 const suggestForPair = (left: string, right: string): ReadonlyArray<AutocompleteChoice> => {
@@ -153,7 +218,28 @@ const suggestForPair = (left: string, right: string): ReadonlyArray<Autocomplete
     return dedupeAndCap(targetsForCurrency(exactCurrency.value, rightLower));
   }
 
+  const exactBase = BaseCatalog.lookup(left);
+
+  if (Option.isSome(exactBase)) {
+    return dedupeAndCap(targetsForBase(exactBase.value, rightLower));
+  }
+
   const exactUnit = Units.lookup(left);
+  const exactTz = TimeZoneCatalog.lookup(left);
+
+  if (Option.isSome(exactUnit) && Option.isSome(exactTz)) {
+    const unitFirst = exactUnit.value.code === Str.trim(left);
+    const unitChoices = targetsForUnit(exactUnit.value, rightLower);
+    const tzChoices = targetsForTimeZone(exactTz.value, rightLower);
+
+    return dedupeAndCap(
+      unitFirst ? [...unitChoices, ...tzChoices] : [...tzChoices, ...unitChoices],
+    );
+  }
+
+  if (Option.isSome(exactTz)) {
+    return dedupeAndCap(targetsForTimeZone(exactTz.value, rightLower));
+  }
 
   if (Option.isSome(exactUnit)) {
     return dedupeAndCap(targetsForUnit(exactUnit.value, rightLower));
@@ -164,15 +250,19 @@ const suggestForPair = (left: string, right: string): ReadonlyArray<Autocomplete
     ConvertConstants.PAIR_QUERY_SOURCE_LIMIT,
   );
 
+  const baseSources = BaseCatalog.search(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT);
+  const tzSources = TimeZoneCatalog.search(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT);
   const unitSources = searchUnits(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT);
 
   const currencyChoices = Arr.flatMap(currencySources, (from) =>
     targetsForCurrency(from, rightLower),
   );
 
+  const baseChoices = Arr.flatMap(baseSources, (from) => targetsForBase(from, rightLower));
+  const tzChoices = Arr.flatMap(tzSources, (from) => targetsForTimeZone(from, rightLower));
   const unitChoices = Arr.flatMap(unitSources, (from) => targetsForUnit(from, rightLower));
 
-  return dedupeAndCap([...currencyChoices, ...unitChoices]);
+  return dedupeAndCap([...currencyChoices, ...baseChoices, ...tzChoices, ...unitChoices]);
 };
 
 const suggest = (rawQuery: string): ReadonlyArray<AutocompleteChoice> =>

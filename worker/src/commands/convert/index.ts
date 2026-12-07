@@ -1,9 +1,8 @@
-import { Effect, Match, Option } from "effect";
+import { DateTime, Effect, Match, Option, String as Str } from "effect";
 import { EmbedBuilder } from "effecord/builders";
 import {
   getBoolOption,
   getFocusedOption,
-  getNumberOption,
   getStringOption,
   InteractionResponse,
 } from "effecord/interactions";
@@ -22,13 +21,20 @@ import type { CreateApplicationCommandBody } from "effecord/rest";
 import { FeatureResponse } from "@/registry";
 import type { CommandScope, FeatureDispatchContext, FeatureModule } from "@/registry";
 import { ConvertAutocomplete } from "./autocomplete";
+import { BaseCatalog, BaseConversionOutcome, BaseConverter } from "./base";
 import { ConvertConstants } from "./constants";
 import { CurrencyCatalog, CurrencyConverter } from "./currency";
 import type { CurrencyRateFetcher } from "./currency";
 import { ConversionOutcome, ConvertEngine } from "./engine";
 import { NumberFormatter } from "./format";
 import { PairParser, PairQuery } from "./parser";
+import { TimeZoneCatalog, TimeZoneConversionOutcome, TimeZoneConverter } from "./timezone";
 import { Units } from "./units";
+
+export interface ConvertDeps {
+  readonly rateFetcher?: CurrencyRateFetcher;
+  readonly referenceUtc?: DateTime.Utc;
+}
 
 const CONVERT_COMMAND_SCOPE: CommandScope = {
   integrationTypes: [
@@ -45,20 +51,20 @@ const CONVERT_COMMAND_SCOPE: CommandScope = {
 const CONVERT_COMMAND_DEFINITION: CreateApplicationCommandBody = {
   name: ConvertConstants.COMMAND_NAME,
   type: ApplicationCommandType.enums.ChatInput,
-  description: "Convert between SI, Imperial, scientific, computing, and currency units",
+  description: "Convert units, currencies, number bases (2-36), and timezones",
   integrationTypes: CONVERT_COMMAND_SCOPE.integrationTypes,
   contexts: CONVERT_COMMAND_SCOPE.contexts,
   options: [
     {
       name: ConvertConstants.OPTION_VALUE,
-      type: ApplicationCommandOptionType.enums.Number,
-      description: "Numeric value to convert",
+      type: ApplicationCommandOptionType.enums.String,
+      description: "Value to convert (number, base digits, or time/timestamp)",
       required: true,
     },
     {
       name: ConvertConstants.OPTION_UNIT,
       type: ApplicationCommandOptionType.enums.String,
-      description: "Conversion pair (e.g. km -> mi, GB -> GiB, USD -> VND)",
+      description: "Conversion pair (e.g. km -> mi, USD -> VND, hex -> dec, ICT -> EST)",
       required: true,
       autocomplete: true,
     },
@@ -121,120 +127,245 @@ const dispatchAutocomplete = (
   );
 };
 
-const dispatchCurrencyOrUnit = (
-  value: number,
-  rawPair: string,
+interface TokenDescriptor {
+  readonly name: string;
+  readonly domain: string;
+}
+
+const describeToken = (token: string): Option.Option<TokenDescriptor> =>
+  CurrencyCatalog.lookup(token).pipe(
+    Option.map((c) => ({ name: c.name, domain: "currency" })),
+    Option.orElse(() =>
+      BaseCatalog.lookup(token).pipe(Option.map((b) => ({ name: b.name, domain: "number base" }))),
+    ),
+    Option.orElse(() =>
+      Units.lookup(token).pipe(Option.map((u) => ({ name: u.name, domain: u.dimension }))),
+    ),
+    Option.orElse(() =>
+      TimeZoneCatalog.lookup(token).pipe(Option.map((z) => ({ name: z.name, domain: "timezone" }))),
+    ),
+  );
+
+const renderUnitOutcome = (outcome: ConversionOutcome, isEphemeral: boolean): FeatureResponse =>
+  ConversionOutcome.$match(outcome, {
+    InvalidSyntax: ({ raw }) =>
+      buildErrorResponse(
+        "Invalid Conversion Format",
+        `Could not parse \`${raw.slice(0, 80)}\`. Use \`from -> to\` (for example \`km -> mi\`, \`USD -> VND\`, \`hex -> dec\`, or \`ICT -> EST\`).`,
+      ),
+    UnknownUnit: ({ token }) =>
+      buildErrorResponse(
+        "Unknown Unit",
+        `Unrecognized unit \`${token.slice(0, 40)}\`. Pick a pair from the autocomplete list.`,
+      ),
+    IncompatibleDimensions: ({ from, to }) =>
+      buildErrorResponse(
+        "Incompatible Units",
+        `Cannot convert **${from.name}** (${from.dimension}) to **${to.name}** (${to.dimension}).`,
+      ),
+    InvalidValue: ({ input, from, to }) =>
+      buildErrorResponse(
+        "Invalid Input Value",
+        `Cannot convert \`${NumberFormatter.format(input)}\` from **${from.name}** to **${to.name}** (division by zero or non-finite result).`,
+      ),
+    InvalidValueType: ({ raw, expected }) =>
+      buildErrorResponse(
+        "Invalid Value Type",
+        `\`${raw.slice(0, 60)}\` is not a valid value. Expected ${expected}.`,
+      ),
+    Success: ({ input, output, from, to, linearFactor }) => {
+      const equation = NumberFormatter.formatEquation(input, output, from, to);
+      const legend = NumberFormatter.formatUnitLegend(from, to);
+
+      const description = Option.match(linearFactor, {
+        onNone: () => legend,
+        onSome: (factor) =>
+          `1 ${from.symbol} = ${NumberFormatter.format(factor)} ${to.symbol}\n${legend}`,
+      });
+
+      return buildSuccessResponse(equation, description, isEphemeral);
+    },
+  });
+
+const dispatchPair = (
+  rawValue: string,
+  left: string,
+  right: string,
   isEphemeral: boolean,
   rateFetcher: CurrencyRateFetcher,
+  referenceUtc: DateTime.Utc,
 ): Effect.Effect<FeatureResponse> => {
-  const parsed = PairParser.parse(rawPair);
+  const leftCurrency = CurrencyCatalog.lookup(left);
+  const rightCurrency = CurrencyCatalog.lookup(right);
 
-  if (PairQuery.$is("Pair")(parsed)) {
-    const leftCurrency = CurrencyCatalog.lookup(parsed.left);
-    const rightCurrency = CurrencyCatalog.lookup(parsed.right);
+  if (Option.isSome(leftCurrency) && Option.isSome(rightCurrency)) {
+    const parsedNumber = ConvertEngine.parseFiniteNumber(rawValue);
 
-    if (Option.isSome(leftCurrency) && Option.isSome(rightCurrency)) {
-      return CurrencyConverter.convert(
-        value,
-        leftCurrency.value,
-        rightCurrency.value,
-        rateFetcher,
-      ).pipe(
-        Effect.map((result) => {
-          const title = NumberFormatter.formatCurrencyEquation(
-            result.input,
-            result.output,
-            result.from,
-            result.to,
-          );
-
-          const legend = NumberFormatter.formatCurrencyLegend(result.from, result.to, result.date);
-
-          const factorLine = `1 ${result.from.code} = ${NumberFormatter.format(result.rate)} ${result.to.code}`;
-
-          return buildSuccessResponse(title, `${factorLine}\n${legend}`, isEphemeral);
-        }),
-        Effect.catchTag("CurrencyFetchError", ({ reason }) =>
-          Effect.succeed(
-            buildErrorResponse(
-              "Currency Rate Unavailable",
-              `Could not fetch live exchange rate: ${reason}.`,
-            ),
-          ),
+    if (Option.isNone(parsedNumber)) {
+      return Effect.succeed(
+        buildErrorResponse(
+          "Invalid Value Type",
+          `\`${rawValue.slice(0, 60)}\` is not a valid number for **${leftCurrency.value.name} -> ${rightCurrency.value.name}**. Expected a finite decimal number (e.g. \`100\`, \`19.99\`).`,
         ),
       );
     }
 
-    if (Option.isSome(leftCurrency)) {
-      const rightUnit = Units.lookup(parsed.right);
-
-      if (Option.isSome(rightUnit)) {
-        return Effect.succeed(
-          buildErrorResponse(
-            "Incompatible Units",
-            `Cannot convert **${leftCurrency.value.name}** (currency) to **${rightUnit.value.name}** (${rightUnit.value.dimension}).`,
-          ),
+    return CurrencyConverter.convert(
+      parsedNumber.value,
+      leftCurrency.value,
+      rightCurrency.value,
+      rateFetcher,
+    ).pipe(
+      Effect.map((result) => {
+        const title = NumberFormatter.formatCurrencyEquation(
+          result.input,
+          result.output,
+          result.from,
+          result.to,
         );
-      }
-    }
 
-    if (Option.isSome(rightCurrency)) {
-      const leftUnit = Units.lookup(parsed.left);
+        const legend = NumberFormatter.formatCurrencyLegend(result.from, result.to, result.date);
 
-      if (Option.isSome(leftUnit)) {
-        return Effect.succeed(
+        const factorLine = `1 ${result.from.code} = ${NumberFormatter.format(result.rate)} ${result.to.code}`;
+
+        return buildSuccessResponse(title, `${factorLine}\n${legend}`, isEphemeral);
+      }),
+      Effect.catchTag("CurrencyFetchError", ({ reason }) =>
+        Effect.succeed(
           buildErrorResponse(
-            "Incompatible Units",
-            `Cannot convert **${leftUnit.value.name}** (${leftUnit.value.dimension}) to **${rightCurrency.value.name}** (currency).`,
+            "Currency Rate Unavailable",
+            `Could not fetch live exchange rate: ${reason}.`,
           ),
-        );
-      }
-    }
+        ),
+      ),
+    );
   }
 
-  const outcome = ConvertEngine.convert(value, rawPair);
+  const leftBase = BaseCatalog.lookup(left);
+  const rightBase = BaseCatalog.lookup(right);
+
+  if (Option.isSome(leftBase) && Option.isSome(rightBase)) {
+    const outcome = BaseConverter.convert(rawValue, leftBase.value, rightBase.value);
+
+    return Effect.succeed(
+      BaseConversionOutcome.$match(outcome, {
+        InvalidValueType: ({ raw, from }) =>
+          buildErrorResponse(
+            "Invalid Value Type",
+            `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** integer. Use base-${from.radix} digits (optional sign and \`0x\`/\`0b\`/\`0o\` prefix).`,
+          ),
+        Success: ({ inputFormatted, outputFormatted, from, to }) =>
+          buildSuccessResponse(
+            BaseConverter.formatEquation(inputFormatted, outputFormatted, from, to),
+            BaseConverter.formatLegend(from, to),
+            isEphemeral,
+          ),
+      }),
+    );
+  }
+
+  const leftUnit = Units.lookup(left);
+  const rightUnit = Units.lookup(right);
+  const leftTz = TimeZoneCatalog.lookup(left);
+  const rightTz = TimeZoneCatalog.lookup(right);
+
+  const bothUnits = Option.isSome(leftUnit) && Option.isSome(rightUnit);
+  const bothTz = Option.isSome(leftTz) && Option.isSome(rightTz);
+
+  const preferTz =
+    bothTz &&
+    (!bothUnits || leftTz.value.code === Str.trim(left) || rightTz.value.code === Str.trim(right));
+
+  if (preferTz) {
+    const outcome = TimeZoneConverter.convert(rawValue, leftTz.value, rightTz.value, referenceUtc);
+
+    return Effect.succeed(
+      TimeZoneConversionOutcome.$match(outcome, {
+        InvalidValueType: ({ raw }) =>
+          buildErrorResponse(
+            "Invalid Value Type",
+            `\`${raw.slice(0, 60)}\` is not a valid time or timestamp. Use \`now\`, \`14:30\`, \`9:30pm\`, \`2026-12-08 14:30\`, Unix seconds/ms, or \`<t:unix>\`.`,
+          ),
+        Success: ({ fromZoned, toZoned, from, to }) =>
+          buildSuccessResponse(
+            TimeZoneConverter.formatEquation(fromZoned, toZoned, from, to),
+            TimeZoneConverter.formatDescription(fromZoned, toZoned, from, to),
+            isEphemeral,
+          ),
+      }),
+    );
+  }
+
+  if (bothUnits) {
+    const parsedNumber = ConvertEngine.parseFiniteNumber(rawValue);
+
+    if (Option.isNone(parsedNumber)) {
+      return Effect.succeed(
+        buildErrorResponse(
+          "Invalid Value Type",
+          `\`${rawValue.slice(0, 60)}\` is not a valid number for **${leftUnit.value.name} -> ${rightUnit.value.name}**. Expected a finite decimal number (e.g. \`42\`, \`3.14\`, \`1.5e-3\`).`,
+        ),
+      );
+    }
+
+    const outcome = Option.match(Units.sameDimension(leftUnit.value, rightUnit.value), {
+      onNone: () =>
+        ConversionOutcome.IncompatibleDimensions({ from: leftUnit.value, to: rightUnit.value }),
+      onSome: (pair) => ConvertEngine.convertPair(parsedNumber.value, pair),
+    });
+
+    return Effect.succeed(renderUnitOutcome(outcome, isEphemeral));
+  }
+
+  const leftDesc = describeToken(left);
+  const rightDesc = describeToken(right);
+
+  if (Option.isSome(leftDesc) && Option.isSome(rightDesc)) {
+    return Effect.succeed(
+      buildErrorResponse(
+        "Incompatible Units",
+        `Cannot convert **${leftDesc.value.name}** (${leftDesc.value.domain}) to **${rightDesc.value.name}** (${rightDesc.value.domain}).`,
+      ),
+    );
+  }
+
+  const missingToken = Option.isNone(leftDesc) ? left : right;
 
   return Effect.succeed(
-    ConversionOutcome.$match(outcome, {
-      InvalidSyntax: ({ raw }) =>
-        buildErrorResponse(
-          "Invalid Conversion Format",
-          `Could not parse \`${raw.slice(0, 80)}\`. Use \`from -> to\` (for example \`km -> mi\` or \`USD -> VND\`).`,
-        ),
-      UnknownUnit: ({ token }) =>
-        buildErrorResponse(
-          "Unknown Unit",
-          `Unrecognized unit \`${token.slice(0, 40)}\`. Pick a unit pair from the autocomplete list.`,
-        ),
-      IncompatibleDimensions: ({ from, to }) =>
-        buildErrorResponse(
-          "Incompatible Units",
-          `Cannot convert **${from.name}** (${from.dimension}) to **${to.name}** (${to.dimension}).`,
-        ),
-      InvalidValue: ({ input, from, to }) =>
-        buildErrorResponse(
-          "Invalid Input Value",
-          `Cannot convert \`${NumberFormatter.format(input)}\` from **${from.name}** to **${to.name}** (division by zero or non-finite result).`,
-        ),
-      Success: ({ input, output, from, to, linearFactor }) => {
-        const equation = NumberFormatter.formatEquation(input, output, from, to);
-        const legend = NumberFormatter.formatUnitLegend(from, to);
-
-        const description = Option.match(linearFactor, {
-          onNone: () => legend,
-          onSome: (factor) =>
-            `1 ${from.symbol} = ${NumberFormatter.format(factor)} ${to.symbol}\n${legend}`,
-        });
-
-        return buildSuccessResponse(equation, description, isEphemeral);
-      },
-    }),
+    renderUnitOutcome(ConversionOutcome.UnknownUnit({ token: missingToken }), isEphemeral),
   );
 };
 
+const dispatchConversion = (
+  rawValue: string,
+  rawPair: string,
+  isEphemeral: boolean,
+  rateFetcher: CurrencyRateFetcher,
+  referenceUtc: DateTime.Utc,
+): Effect.Effect<FeatureResponse> =>
+  PairQuery.$match(PairParser.parse(rawPair), {
+    Empty: () =>
+      Effect.succeed(
+        renderUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
+      ),
+    Single: () =>
+      Effect.succeed(
+        renderUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
+      ),
+    Pair: ({ left, right }) => {
+      if (left.length === 0 || right.length === 0) {
+        return Effect.succeed(
+          renderUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
+        );
+      }
+
+      return dispatchPair(rawValue, left, right, isEphemeral, rateFetcher, referenceUtc);
+    },
+  });
+
 const dispatchSlashCommand = (
   interaction: ApplicationCommandInteraction,
-  rateFetcher: CurrencyRateFetcher,
+  deps: ConvertDeps,
 ): Effect.Effect<FeatureResponse> => {
   if (interaction.data.type !== ApplicationCommandType.enums.ChatInput) {
     return Effect.succeed(
@@ -242,7 +373,7 @@ const dispatchSlashCommand = (
     );
   }
 
-  const valueOpt = getNumberOption(interaction.data, ConvertConstants.OPTION_VALUE);
+  const valueOpt = getStringOption(interaction.data, ConvertConstants.OPTION_VALUE);
   const unitOpt = getStringOption(interaction.data, ConvertConstants.OPTION_UNIT);
 
   const isEphemeral = Option.getOrElse(
@@ -256,16 +387,19 @@ const dispatchSlashCommand = (
     );
   }
 
-  return dispatchCurrencyOrUnit(valueOpt.value, unitOpt.value, isEphemeral, rateFetcher);
+  const rateFetcher = deps.rateFetcher ?? CurrencyConverter.fetchFromFrankfurter;
+  const referenceUtc = deps.referenceUtc ?? DateTime.nowUnsafe();
+
+  return dispatchConversion(valueOpt.value, unitOpt.value, isEphemeral, rateFetcher, referenceUtc);
 };
 
-export const handleConvertWithFetcher = (
+export const handleConvertWithDeps = (
   ctx: FeatureDispatchContext,
-  rateFetcher: CurrencyRateFetcher,
+  deps: ConvertDeps,
 ): Effect.Effect<FeatureResponse> =>
   Match.value(ctx.interaction).pipe(
     Match.when({ type: InteractionType.enums.ApplicationCommand }, (cmd) =>
-      dispatchSlashCommand(cmd, rateFetcher),
+      dispatchSlashCommand(cmd, deps),
     ),
     Match.when({ type: InteractionType.enums.ApplicationCommandAutocomplete }, (auto) =>
       dispatchAutocomplete(auto),
@@ -281,7 +415,7 @@ export const handleConvertWithFetcher = (
   );
 
 const handle = (ctx: FeatureDispatchContext): Effect.Effect<FeatureResponse> =>
-  handleConvertWithFetcher(ctx, CurrencyConverter.fetchFromFrankfurter);
+  handleConvertWithDeps(ctx, {});
 
 export const ConvertFeature: FeatureModule = {
   name: ConvertConstants.COMMAND_NAME,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Match, Option, Schema } from "effect";
+import { DateTime, Effect, Match, Option, Schema } from "effect";
 import { ApplicationId } from "effecord/model/application";
 import {
   ApplicationCommandOptionType,
@@ -15,11 +15,11 @@ import type {
   ApplicationCommandInteraction,
   ApplicationCommandInteractionDataOption,
 } from "effecord/model/interaction";
-import { ConvertFeature, handleConvertWithFetcher } from "@/commands/convert";
-import { CurrencyFetchError } from "@/commands/convert/currency";
-import type { CurrencyRateFetcher } from "@/commands/convert/currency";
+import { ConvertFeature, handleConvertWithDeps } from "@/commands/convert";
 import { ConvertAutocomplete } from "@/commands/convert/autocomplete";
 import { ConvertConstants } from "@/commands/convert/constants";
+import { CurrencyFetchError } from "@/commands/convert/currency";
+import type { CurrencyRateFetcher } from "@/commands/convert/currency";
 import { ConversionOutcome, ConvertEngine } from "@/commands/convert/engine";
 import { NumberFormatter } from "@/commands/convert/format";
 import { PairParser, PairQuery } from "@/commands/convert/parser";
@@ -75,6 +75,19 @@ const makeAutocompleteInteraction = (query: string): ApplicationCommandAutocompl
   },
 });
 
+const extractMessage = (resp: FeatureResponse) =>
+  FeatureResponse.$match(resp, {
+    Json: ({ body }) =>
+      Match.value(body).pipe(
+        Match.when({ type: InteractionCallbackType.enums.ChannelMessageWithSource }, (msg) =>
+          Option.some(msg.data),
+        ),
+        Match.orElse(() => Option.none()),
+      ),
+    Multipart: () => Option.none(),
+    Deferred: () => Option.none(),
+  });
+
 const expectSuccess = (value: number, pair: string) =>
   ConversionOutcome.$match(ConvertEngine.convert(value, pair), {
     Success: (result) => result,
@@ -89,6 +102,9 @@ const expectSuccess = (value: number, pair: string) =>
     },
     InvalidValue: ({ input, from, to }) => {
       throw new Error(`Unexpected InvalidValue: ${input} (${from.code} -> ${to.code})`);
+    },
+    InvalidValueType: ({ raw }) => {
+      throw new Error(`Unexpected InvalidValueType: ${raw}`);
     },
   });
 
@@ -220,17 +236,30 @@ describe("ConvertEngine conversions", () => {
     expect(Option.isSome(expectSuccess(1, "in -> km").linearFactor)).toBe(true);
     expect(Option.isNone(expectSuccess(0, "C -> F").linearFactor)).toBe(true);
   });
+
+  test("parses finite decimal numbers and rejects non-numeric strings", () => {
+    expect(Option.getOrThrow(ConvertEngine.parseFiniteNumber("42"))).toBe(42);
+    expect(Option.getOrThrow(ConvertEngine.parseFiniteNumber("1_000.5"))).toBe(1000.5);
+    expect(Option.getOrThrow(ConvertEngine.parseFiniteNumber("2.5e-4"))).toBe(2.5e-4);
+    expect(Option.isNone(ConvertEngine.parseFiniteNumber("0xFF"))).toBe(true);
+    expect(Option.isNone(ConvertEngine.parseFiniteNumber("14:30"))).toBe(true);
+    expect(Option.isNone(ConvertEngine.parseFiniteNumber("Infinity"))).toBe(true);
+    expect(Option.isNone(ConvertEngine.parseFiniteNumber("abc"))).toBe(true);
+  });
 });
 
 describe("ConvertAutocomplete", () => {
-  test("returns 25 default pairs on empty input", () => {
+  test("returns 25 default pairs on empty input including all four domains", () => {
     const choices = ConvertAutocomplete.suggest("");
 
     expect(choices.length).toBe(25);
     expect(choices[0]?.value).toBe("km -> mi");
+    expect(choices.some((c) => c.value === "USD -> VND")).toBe(true);
+    expect(choices.some((c) => c.value === "hex -> dec")).toBe(true);
+    expect(choices.some((c) => c.value === "ICT -> EST")).toBe(true);
   });
 
-  test("suggests only compatible targets for single-unit and two-sided queries", () => {
+  test("suggests only compatible targets within each domain without cross-domain mixing", () => {
     const single = ConvertAutocomplete.suggest("angstrom");
 
     expect(single.length).toBeGreaterThan(0);
@@ -243,6 +272,21 @@ describe("ConvertAutocomplete", () => {
     expect(twoSided.some((c) => c.value === "kcal -> J")).toBe(true);
     expect(twoSided.some((c) => c.value === "kcal -> kJ")).toBe(true);
     expect(twoSided.every((c) => !c.value.endsWith("-> kcal"))).toBe(true);
+
+    const currencySuggestions = ConvertAutocomplete.suggest("usd -> vn");
+
+    expect(currencySuggestions.some((c) => c.value === "USD -> VND")).toBe(true);
+    expect(currencySuggestions.every((c) => !c.value.endsWith("-> km"))).toBe(true);
+
+    const baseSuggestions = ConvertAutocomplete.suggest("hex -> b");
+
+    expect(baseSuggestions.some((c) => c.value === "hex -> bin")).toBe(true);
+    expect(baseSuggestions.every((c) => !c.value.endsWith("-> km"))).toBe(true);
+
+    const tzSuggestions = ConvertAutocomplete.suggest("ict -> es");
+
+    expect(tzSuggestions.some((c) => c.value === "ICT -> EST")).toBe(true);
+    expect(tzSuggestions.every((c) => !c.value.endsWith("-> USD"))).toBe(true);
   });
 });
 
@@ -280,7 +324,7 @@ describe("ConvertFeature router integration", () => {
       ConvertFeature.handle({
         env: FAKE_ENV,
         interaction: makeSlashInteraction([
-          { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 7 },
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "7" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
         ]),
       }),
@@ -290,25 +334,12 @@ describe("ConvertFeature router integration", () => {
       ConvertFeature.handle({
         env: FAKE_ENV,
         interaction: makeSlashInteraction([
-          { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 7 },
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "7" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
           { name: "ephemeral", type: ApplicationCommandOptionType.enums.Boolean, value: true },
         ]),
       }),
     );
-
-    const extractMessage = (resp: FeatureResponse) =>
-      FeatureResponse.$match(resp, {
-        Json: ({ body }) =>
-          Match.value(body).pipe(
-            Match.when({ type: InteractionCallbackType.enums.ChannelMessageWithSource }, (msg) =>
-              Option.some(msg.data),
-            ),
-            Match.orElse(() => Option.none()),
-          ),
-        Multipart: () => Option.none(),
-        Deferred: () => Option.none(),
-      });
 
     const publicData = Option.getOrThrow(extractMessage(publicResp));
     const ephemeralData = Option.getOrThrow(extractMessage(ephemeralResp));
@@ -321,14 +352,7 @@ describe("ConvertFeature router integration", () => {
     expect(ephemeralData.flags?.has("Ephemeral") ?? false).toBe(true);
   });
 
-  test("suggests currencies in autocomplete without mixing physical units", () => {
-    const currencySuggestions = ConvertAutocomplete.suggest("usd -> vn");
-
-    expect(currencySuggestions.some((c) => c.value === "USD -> VND")).toBe(true);
-    expect(currencySuggestions.every((c) => !c.value.endsWith("-> km"))).toBe(true);
-  });
-
-  test("converts live currency with dated -# legend and rejects currency-to-unit pairs", async () => {
+  test("converts live currency with dated -# legend and handles upstream errors", async () => {
     const stubFetcher: CurrencyRateFetcher = (from, to) =>
       Effect.succeed({
         date: "2026-12-08",
@@ -340,29 +364,16 @@ describe("ConvertFeature router integration", () => {
     const failingFetcher: CurrencyRateFetcher = () =>
       Effect.fail(new CurrencyFetchError({ reason: "upstream timeout" }));
 
-    const extractMessage = (resp: FeatureResponse) =>
-      FeatureResponse.$match(resp, {
-        Json: ({ body }) =>
-          Match.value(body).pipe(
-            Match.when({ type: InteractionCallbackType.enums.ChannelMessageWithSource }, (msg) =>
-              Option.some(msg.data),
-            ),
-            Match.orElse(() => Option.none()),
-          ),
-        Multipart: () => Option.none(),
-        Deferred: () => Option.none(),
-      });
-
     const okResp = await Effect.runPromise(
-      handleConvertWithFetcher(
+      handleConvertWithDeps(
         {
           env: FAKE_ENV,
           interaction: makeSlashInteraction([
-            { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 100 },
+            { name: "value", type: ApplicationCommandOptionType.enums.String, value: "100" },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> VND" },
           ]),
         },
-        stubFetcher,
+        { rateFetcher: stubFetcher },
       ),
     );
 
@@ -373,38 +384,224 @@ describe("ConvertFeature router integration", () => {
       "1 USD = 25400 VND\n-# USD: US Dollar ($) · VND: Vietnamese Dong (₫) · Rate as of 2026-12-08 (Frankfurter)",
     );
 
-    const mixedResp = await Effect.runPromise(
-      handleConvertWithFetcher(
-        {
-          env: FAKE_ENV,
-          interaction: makeSlashInteraction([
-            { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 10 },
-            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> km" },
-          ]),
-        },
-        stubFetcher,
-      ),
-    );
-
-    const mixedData = Option.getOrThrow(extractMessage(mixedResp));
-
-    expect(mixedData.embeds?.[0]?.title).toBe("Incompatible Units");
-
     const failResp = await Effect.runPromise(
-      handleConvertWithFetcher(
+      handleConvertWithDeps(
         {
           env: FAKE_ENV,
           interaction: makeSlashInteraction([
-            { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 10 },
+            { name: "value", type: ApplicationCommandOptionType.enums.String, value: "10" },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> EUR" },
           ]),
         },
-        failingFetcher,
+        { rateFetcher: failingFetcher },
       ),
     );
 
     const failData = Option.getOrThrow(extractMessage(failResp));
 
     expect(failData.embeds?.[0]?.title).toBe("Currency Rate Unavailable");
+  });
+
+  test("converts number bases (2-36) with BigInt precision and subscript equations", async () => {
+    const hexResp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeSlashInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "0xFF" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> dec" },
+        ]),
+      }),
+    );
+
+    const hexData = Option.getOrThrow(extractMessage(hexResp));
+
+    expect(hexData.embeds?.[0]?.title).toBe("FF₁₆ = 255₁₀");
+    expect(hexData.embeds?.[0]?.description).toBe(
+      "-# hex: Hexadecimal (base 16) · dec: Decimal (base 10)",
+    );
+
+    const bigResp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeSlashInteraction([
+          {
+            name: "value",
+            type: ApplicationCommandOptionType.enums.String,
+            value: "18446744073709551616",
+          },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "dec -> hex" },
+        ]),
+      }),
+    );
+
+    const bigData = Option.getOrThrow(extractMessage(bigResp));
+
+    expect(bigData.embeds?.[0]?.title).toBe("18446744073709551616₁₀ = 10000000000000000₁₆");
+
+    const b36Resp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeSlashInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "Z" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "b36 -> dec" },
+        ]),
+      }),
+    );
+
+    const b36Data = Option.getOrThrow(extractMessage(b36Resp));
+
+    expect(b36Data.embeds?.[0]?.title).toBe("Z₃₆ = 35₁₀");
+  });
+
+  test("converts timezones with DST, Unix timestamps, Discord timestamps, and PT vs pt disambiguation", async () => {
+    const refWinter = Option.getOrThrow(DateTime.make("2026-12-08T07:00:00Z"));
+
+    const ictToEst = await Effect.runPromise(
+      handleConvertWithDeps(
+        {
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            { name: "value", type: ApplicationCommandOptionType.enums.String, value: "14:30" },
+            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "ICT -> EST" },
+          ]),
+        },
+        { referenceUtc: refWinter },
+      ),
+    );
+
+    const ictData = Option.getOrThrow(extractMessage(ictToEst));
+
+    expect(ictData.embeds?.[0]?.title).toBe("14:30 ICT = 02:30 EST");
+    expect(ictData.embeds?.[0]?.description).toContain("Your local time: <t:");
+    expect(ictData.embeds?.[0]?.description).toContain("-# ICT: Indochina Time (UTC+07:00)");
+
+    const summerDst = await Effect.runPromise(
+      handleConvertWithDeps(
+        {
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            {
+              name: "value",
+              type: ApplicationCommandOptionType.enums.String,
+              value: "2026-07-15 20:00",
+            },
+            {
+              name: "unit",
+              type: ApplicationCommandOptionType.enums.String,
+              value: "Asia/Ho_Chi_Minh -> America/New_York",
+            },
+          ]),
+        },
+        { referenceUtc: refWinter },
+      ),
+    );
+
+    const summerData = Option.getOrThrow(extractMessage(summerDst));
+
+    expect(summerData.embeds?.[0]?.title).toBe("20:00 Asia/Ho_Chi_Minh = 09:00 America/New_York");
+    expect(summerData.embeds?.[0]?.description).toContain("UTC-04:00");
+
+    const unixResp = await Effect.runPromise(
+      handleConvertWithDeps(
+        {
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            {
+              name: "value",
+              type: ApplicationCommandOptionType.enums.String,
+              value: "<t:1765170000:F>",
+            },
+            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "UTC -> ICT" },
+          ]),
+        },
+        { referenceUtc: refWinter },
+      ),
+    );
+
+    const unixData = Option.getOrThrow(extractMessage(unixResp));
+
+    expect(unixData.embeds?.[0]?.title).toBe("05:00 UTC = 12:00 ICT");
+
+    const ptCss = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeSlashInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "12" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "pt -> px" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(ptCss)).embeds?.[0]?.title).toBe("12 pt = 16 px");
+
+    const ptTz = await Effect.runPromise(
+      handleConvertWithDeps(
+        {
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            { name: "value", type: ApplicationCommandOptionType.enums.String, value: "09:00" },
+            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "PT -> UTC" },
+          ]),
+        },
+        { referenceUtc: refWinter },
+      ),
+    );
+
+    expect(Option.getOrThrow(extractMessage(ptTz)).embeds?.[0]?.title).toBe("09:00 PT = 17:00 UTC");
+  });
+
+  test("returns Invalid Value Type when value does not match target domain type", async () => {
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["not-a-number", "km -> mi"],
+      ["0xFF", "km -> mi"],
+      ["abc", "USD -> VND"],
+      ["2", "bin -> dec"],
+      ["G", "hex -> dec"],
+      ["3.14", "dec -> hex"],
+      ["not-a-time", "ICT -> EST"],
+      ["25:99", "UTC -> JST"],
+    ];
+
+    for (const [value, pair] of cases) {
+      const resp = await Effect.runPromise(
+        ConvertFeature.handle({
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            { name: "value", type: ApplicationCommandOptionType.enums.String, value },
+            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: pair },
+          ]),
+        }),
+      );
+
+      const data = Option.getOrThrow(extractMessage(resp));
+
+      expect(data.embeds?.[0]?.title).toBe("Invalid Value Type");
+      expect(data.flags?.has("Ephemeral") ?? false).toBe(true);
+    }
+  });
+
+  test("rejects cross-domain pairs with Incompatible Units", async () => {
+    const crossDomainPairs: ReadonlyArray<readonly [string, string]> = [
+      ["10", "USD -> km"],
+      ["FF", "hex -> km"],
+      ["14:30", "ICT -> USD"],
+      ["1010", "bin -> UTC"],
+    ];
+
+    for (const [value, pair] of crossDomainPairs) {
+      const resp = await Effect.runPromise(
+        ConvertFeature.handle({
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            { name: "value", type: ApplicationCommandOptionType.enums.String, value },
+            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: pair },
+          ]),
+        }),
+      );
+
+      const data = Option.getOrThrow(extractMessage(resp));
+
+      expect(data.embeds?.[0]?.title).toBe("Incompatible Units");
+    }
   });
 });
