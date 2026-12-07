@@ -111,6 +111,15 @@ describe("NumberFormatter", () => {
     expect(
       NumberFormatter.formatEquation(result.input, result.output, result.from, result.to),
     ).toBe("7 cm = 70 mm");
+    expect(NumberFormatter.formatUnitLegend(result.from, result.to)).toBe(
+      "-# cm: Centimeter (SI) · mm: Millimeter (SI)",
+    );
+
+    const angstrom = expectSuccess(10, "A -> nm");
+
+    expect(NumberFormatter.formatUnitLegend(angstrom.from, angstrom.to)).toBe(
+      "-# Å: Angstrom (Scientific) · nm: Nanometer (SI)",
+    );
   });
 });
 
@@ -241,6 +250,9 @@ describe("ConvertFeature router integration", () => {
     const ephemeralData = Option.getOrThrow(extractMessage(ephemeralResp));
 
     expect(publicData.embeds?.[0]?.title).toBe("7 cm = 70 mm");
+    expect(publicData.embeds?.[0]?.description).toBe(
+      "1 cm = 10 mm\n-# cm: Centimeter (SI) · mm: Millimeter (SI)",
+    );
     expect(publicData.flags?.has("Ephemeral") ?? false).toBe(false);
     expect(ephemeralData.flags?.has("Ephemeral") ?? false).toBe(true);
   });

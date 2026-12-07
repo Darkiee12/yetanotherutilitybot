@@ -59,8 +59,12 @@ const format = (value: number): string => {
 const formatEquation = (input: number, output: number, from: AnyUnit, to: AnyUnit): string =>
   `${format(input)} ${from.symbol} = ${format(output)} ${to.symbol}`;
 
+const formatUnitLegend = (from: AnyUnit, to: AnyUnit): string =>
+  `-# ${from.symbol}: ${from.name} (${from.system}) · ${to.symbol}: ${to.name} (${to.system})`;
+
 export const NumberFormatter = {
   toSuperscript,
   format,
   formatEquation,
+  formatUnitLegend,
 } as const;

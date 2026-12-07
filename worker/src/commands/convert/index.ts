@@ -143,15 +143,17 @@ const dispatchSlashCommand = (
         ),
       Success: ({ input, output, from, to, linearFactor }) => {
         const equation = NumberFormatter.formatEquation(input, output, from, to);
+        const legend = NumberFormatter.formatUnitLegend(from, to);
 
-        const factorLine = Option.match(linearFactor, {
-          onNone: () => "",
-          onSome: (factor) => `\n1 ${from.symbol} = ${NumberFormatter.format(factor)} ${to.symbol}`,
+        const description = Option.match(linearFactor, {
+          onNone: () => legend,
+          onSome: (factor) =>
+            `1 ${from.symbol} = ${NumberFormatter.format(factor)} ${to.symbol}\n${legend}`,
         });
 
         const embed = EmbedBuilder.make({
           title: equation,
-          description: `**${from.name}** (${from.system}) → **${to.name}** (${to.system})${factorLine}`,
+          description,
           color: ConvertConstants.EMBED_COLOR_SUCCESS,
         });
 
