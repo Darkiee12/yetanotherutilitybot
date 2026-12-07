@@ -22,6 +22,16 @@ export const DATA_STORAGE_UNITS: ReadonlyArray<UnitDefinition<"data_storage">> =
     conversion: UnitConversion.Linear({ factorToBase: 0.125 }),
   },
   {
+    code: "nibble",
+    symbol: "nibble",
+    name: "Nibble",
+    dimension: "data_storage",
+    system: "Computing",
+    priority: 2,
+    aliases: ["nibbles", "nybble", "nybbles", "half-byte", "semioctet"],
+    conversion: UnitConversion.Linear({ factorToBase: 0.5 }),
+  },
+  {
     code: "B",
     symbol: "B",
     name: "Byte",

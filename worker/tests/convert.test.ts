@@ -38,7 +38,7 @@ const FAKE_ENV: WorkerEnv = {
   },
 };
 
-const makeSlashInteraction = (
+const makeIndexInteraction = (
   options: ReadonlyArray<ApplicationCommandInteractionDataOption>,
 ): ApplicationCommandInteraction => ({
   id: Schema.decodeSync(InteractionId)("1"),
@@ -50,11 +50,50 @@ const makeSlashInteraction = (
     id: Schema.decodeSync(CommandId)("3"),
     name: ConvertConstants.COMMAND_NAME,
     type: ApplicationCommandType.enums.ChatInput,
-    options,
+    options: [
+      {
+        name: ConvertConstants.SUBCOMMAND_INDEX,
+        type: ApplicationCommandOptionType.enums.SubCommand,
+        options,
+      },
+    ],
   },
 });
 
-const makeAutocompleteInteraction = (query: string): ApplicationCommandAutocompleteInteraction => ({
+const makeHelpInteraction = (category?: string): ApplicationCommandInteraction => ({
+  id: Schema.decodeSync(InteractionId)("1"),
+  applicationId: Schema.decodeSync(ApplicationId)("2"),
+  type: InteractionType.enums.ApplicationCommand,
+  token: Schema.decodeSync(InteractionToken)("tok"),
+  version: 1,
+  data: {
+    id: Schema.decodeSync(CommandId)("3"),
+    name: ConvertConstants.COMMAND_NAME,
+    type: ApplicationCommandType.enums.ChatInput,
+    options: [
+      {
+        name: ConvertConstants.SUBCOMMAND_HELP,
+        type: ApplicationCommandOptionType.enums.SubCommand,
+        options:
+          category === undefined
+            ? []
+            : [
+                {
+                  name: ConvertConstants.OPTION_CATEGORY,
+                  type: ApplicationCommandOptionType.enums.String,
+                  value: category,
+                },
+              ],
+      },
+    ],
+  },
+});
+
+const makeAutocompleteInteraction = (
+  subcommand: string,
+  optionName: string,
+  query: string,
+): ApplicationCommandAutocompleteInteraction => ({
   id: Schema.decodeSync(InteractionId)("1"),
   applicationId: Schema.decodeSync(ApplicationId)("2"),
   type: InteractionType.enums.ApplicationCommandAutocomplete,
@@ -66,10 +105,16 @@ const makeAutocompleteInteraction = (query: string): ApplicationCommandAutocompl
     type: ApplicationCommandType.enums.ChatInput,
     options: [
       {
-        name: ConvertConstants.OPTION_UNIT,
-        type: ApplicationCommandOptionType.enums.String,
-        value: query,
-        focused: true,
+        name: subcommand,
+        type: ApplicationCommandOptionType.enums.SubCommand,
+        options: [
+          {
+            name: optionName,
+            type: ApplicationCommandOptionType.enums.String,
+            value: query,
+            focused: true,
+          },
+        ],
       },
     ],
   },
@@ -170,10 +215,14 @@ describe("ConvertEngine conversions", () => {
     expect(expectSuccess(1, "kWh -> MJ").output).toBeCloseTo(3.6, 10);
   });
 
-  test("converts data storage (SI decimal and IEC binary) and bandwidth accurately", () => {
+  test("converts data storage (bit, nibble, SI decimal, IEC binary) and bandwidth accurately", () => {
     expect(expectSuccess(1, "B -> bit").output).toBeCloseTo(8, 10);
+    expect(expectSuccess(1, "B -> nibble").output).toBeCloseTo(2, 10);
+    expect(expectSuccess(1, "nibble -> bit").output).toBeCloseTo(4, 10);
     expect(expectSuccess(1, "KiB -> B").output).toBeCloseTo(1024, 10);
     expect(expectSuccess(1, "MiB -> KiB").output).toBeCloseTo(1024, 10);
+    expect(expectSuccess(1, "MiB -> MB").output).toBeCloseTo(1.048576, 10);
+    expect(expectSuccess(1, "MB -> MiB").output).toBeCloseTo(1_000_000 / 1_048_576, 10);
     expect(expectSuccess(1, "GB -> GiB").output).toBeCloseTo(1e9 / 1024 ** 3, 8);
     expect(expectSuccess(1, "ZB -> GB").output).toBeCloseTo(1e12, 1);
     expect(expectSuccess(1, "ZiB -> GiB").output).toBeCloseTo(1024 ** 4, 1);
@@ -249,7 +298,7 @@ describe("ConvertEngine conversions", () => {
 });
 
 describe("ConvertAutocomplete", () => {
-  test("returns 25 default pairs on empty input including all four domains", () => {
+  test("returns 25 default pairs on empty input including all five domains", () => {
     const choices = ConvertAutocomplete.suggest("");
 
     expect(choices.length).toBe(25);
@@ -257,6 +306,7 @@ describe("ConvertAutocomplete", () => {
     expect(choices.some((c) => c.value === "USD -> VND")).toBe(true);
     expect(choices.some((c) => c.value === "hex -> dec")).toBe(true);
     expect(choices.some((c) => c.value === "ICT -> EST")).toBe(true);
+    expect(choices.some((c) => c.value === "chex -> int")).toBe(true);
   });
 
   test("suggests only compatible targets within each domain without cross-domain mixing", () => {
@@ -283,6 +333,10 @@ describe("ConvertAutocomplete", () => {
     expect(baseSuggestions.some((c) => c.value === "hex -> bin")).toBe(true);
     expect(baseSuggestions.every((c) => !c.value.endsWith("-> km"))).toBe(true);
 
+    const colorSuggestions = ConvertAutocomplete.suggest("hex -> i");
+
+    expect(colorSuggestions.some((c) => c.value === "chex -> int")).toBe(true);
+
     const tzSuggestions = ConvertAutocomplete.suggest("ict -> es");
 
     expect(tzSuggestions.some((c) => c.value === "ICT -> EST")).toBe(true);
@@ -291,22 +345,27 @@ describe("ConvertAutocomplete", () => {
 });
 
 describe("ConvertFeature router integration", () => {
-  test("registers /convert alongside /gist in botRegistry", () => {
+  test("registers /convert with index and help subcommands in botRegistry", () => {
     const names = botRegistry.allCommandDefinitions.map((cmd) => cmd.name);
 
     expect(names).toContain("gist");
     expect(names).toContain("convert");
+
+    const convertDef = botRegistry.allCommandDefinitions.find((cmd) => cmd.name === "convert");
+    const subNames = convertDef?.options?.map((opt) => opt.name) ?? [];
+
+    expect(subNames).toEqual(["index", "help"]);
   });
 
-  test("handles autocomplete interactions", async () => {
-    const response = await Effect.runPromise(
+  test("handles autocomplete interactions for /convert index unit and /convert help category", async () => {
+    const unitResp = await Effect.runPromise(
       ConvertFeature.handle({
         env: FAKE_ENV,
-        interaction: makeAutocompleteInteraction("km -> mi"),
+        interaction: makeAutocompleteInteraction("index", "unit", "km -> mi"),
       }),
     );
 
-    const body = FeatureResponse.$match(response, {
+    const unitBody = FeatureResponse.$match(unitResp, {
       Json: (j) => j.body,
       Multipart: () => {
         throw new Error("Unexpected Multipart response");
@@ -316,14 +375,33 @@ describe("ConvertFeature router integration", () => {
       },
     });
 
-    expect(body.type).toBe(InteractionCallbackType.enums.ApplicationCommandAutocompleteResult);
+    expect(unitBody.type).toBe(InteractionCallbackType.enums.ApplicationCommandAutocompleteResult);
+
+    const catResp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeAutocompleteInteraction("help", "category", "col"),
+      }),
+    );
+
+    const catBody = FeatureResponse.$match(catResp, {
+      Json: (j) => j.body,
+      Multipart: () => {
+        throw new Error("Unexpected Multipart response");
+      },
+      Deferred: () => {
+        throw new Error("Unexpected Deferred response");
+      },
+    });
+
+    expect(catBody.type).toBe(InteractionCallbackType.enums.ApplicationCommandAutocompleteResult);
   });
 
-  test("formats 7 cm = 70 mm and respects ephemeral default false vs explicit true", async () => {
+  test("formats 7 cm = 70 mm via /convert index and respects ephemeral default false vs explicit true", async () => {
     const publicResp = await Effect.runPromise(
       ConvertFeature.handle({
         env: FAKE_ENV,
-        interaction: makeSlashInteraction([
+        interaction: makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "7" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
         ]),
@@ -333,7 +411,7 @@ describe("ConvertFeature router integration", () => {
     const ephemeralResp = await Effect.runPromise(
       ConvertFeature.handle({
         env: FAKE_ENV,
-        interaction: makeSlashInteraction([
+        interaction: makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "7" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
           { name: "ephemeral", type: ApplicationCommandOptionType.enums.Boolean, value: true },
@@ -352,6 +430,157 @@ describe("ConvertFeature router integration", () => {
     expect(ephemeralData.flags?.has("Ephemeral") ?? false).toBe(true);
   });
 
+  test("converts colors across HEX, 24-bit INT, RGB, HSL, HSV, CMYK, and OKLCH with live swatch color", async () => {
+    const hexToInt = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "#5865F2" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> int" },
+        ]),
+      }),
+    );
+
+    const hexToIntData = Option.getOrThrow(extractMessage(hexToInt));
+
+    expect(hexToIntData.embeds?.[0]?.title).toBe("#5865F2 = 5793266");
+    expect(hexToIntData.embeds?.[0]?.color).toBe(0x5865f2);
+    expect(hexToIntData.embeds?.[0]?.description).toBe(
+      "-# HEX: Hex Color (#RRGGBB) · INT: 24-bit Color Integer (Discord)",
+    );
+
+    const intToHex = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "5793266" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "int -> hex" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(intToHex)).embeds?.[0]?.title).toBe(
+      "5793266 = #5865F2",
+    );
+
+    const hexToRgb = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "#5865F2" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> rgb" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(hexToRgb)).embeds?.[0]?.title).toBe(
+      "#5865F2 = rgb(88, 101, 242)",
+    );
+
+    const rgbToHsl = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          {
+            name: "value",
+            type: ApplicationCommandOptionType.enums.String,
+            value: "rgb(88, 101, 242)",
+          },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "rgb -> hsl" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(rgbToHsl)).embeds?.[0]?.title).toBe(
+      "rgb(88, 101, 242) = hsl(235, 86%, 65%)",
+    );
+
+    const rgbToCmyk = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "88, 101, 242" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "rgb -> cmyk" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(rgbToCmyk)).embeds?.[0]?.title).toBe(
+      "rgb(88, 101, 242) = cmyk(64%, 58%, 0%, 5%)",
+    );
+
+    const oklchToHex = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          {
+            name: "value",
+            type: ApplicationCommandOptionType.enums.String,
+            value: "oklch(0.585 0.204 273.5)",
+          },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "oklch -> hex" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(oklchToHex)).embeds?.[0]?.title).toContain("= #");
+  });
+
+  test("serves /convert help overview and category views always as ephemeral", async () => {
+    const overviewResp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeHelpInteraction(),
+      }),
+    );
+
+    const overviewData = Option.getOrThrow(extractMessage(overviewResp));
+
+    expect(overviewData.flags?.has("Ephemeral") ?? false).toBe(true);
+    expect(overviewData.embeds?.[0]?.title).toBe("Supported /convert Categories");
+    expect(overviewData.embeds?.[0]?.description).toContain("data_storage");
+    expect(overviewData.embeds?.[0]?.description).toContain("oklch");
+
+    const storageResp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeHelpInteraction("data_storage"),
+      }),
+    );
+
+    const storageData = Option.getOrThrow(extractMessage(storageResp));
+
+    expect(storageData.flags?.has("Ephemeral") ?? false).toBe(true);
+    expect(storageData.embeds?.[0]?.description).toContain("`nibble`");
+    expect(storageData.embeds?.[0]?.description).toContain("`MiB`");
+    expect(storageData.embeds?.[0]?.description).toContain("`MB`");
+
+    const colorResp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeHelpInteraction("colour"),
+      }),
+    );
+
+    const colorData = Option.getOrThrow(extractMessage(colorResp));
+
+    expect(colorData.flags?.has("Ephemeral") ?? false).toBe(true);
+    expect(colorData.embeds?.[0]?.title).toBe("Colors (7 formats)");
+    expect(colorData.embeds?.[0]?.description).toContain("`oklch`");
+
+    const unknownResp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeHelpInteraction("nonexistent"),
+      }),
+    );
+
+    const unknownData = Option.getOrThrow(extractMessage(unknownResp));
+
+    expect(unknownData.flags?.has("Ephemeral") ?? false).toBe(true);
+    expect(unknownData.embeds?.[0]?.title).toBe("Unknown Help Category");
+  });
+
   test("converts live currency with dated -# legend and handles upstream errors", async () => {
     const stubFetcher: CurrencyRateFetcher = (from, to) =>
       Effect.succeed({
@@ -368,7 +597,7 @@ describe("ConvertFeature router integration", () => {
       handleConvertWithDeps(
         {
           env: FAKE_ENV,
-          interaction: makeSlashInteraction([
+          interaction: makeIndexInteraction([
             { name: "value", type: ApplicationCommandOptionType.enums.String, value: "100" },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> VND" },
           ]),
@@ -388,7 +617,7 @@ describe("ConvertFeature router integration", () => {
       handleConvertWithDeps(
         {
           env: FAKE_ENV,
-          interaction: makeSlashInteraction([
+          interaction: makeIndexInteraction([
             { name: "value", type: ApplicationCommandOptionType.enums.String, value: "10" },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> EUR" },
           ]),
@@ -406,7 +635,7 @@ describe("ConvertFeature router integration", () => {
     const hexResp = await Effect.runPromise(
       ConvertFeature.handle({
         env: FAKE_ENV,
-        interaction: makeSlashInteraction([
+        interaction: makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "0xFF" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> dec" },
         ]),
@@ -423,7 +652,7 @@ describe("ConvertFeature router integration", () => {
     const bigResp = await Effect.runPromise(
       ConvertFeature.handle({
         env: FAKE_ENV,
-        interaction: makeSlashInteraction([
+        interaction: makeIndexInteraction([
           {
             name: "value",
             type: ApplicationCommandOptionType.enums.String,
@@ -441,7 +670,7 @@ describe("ConvertFeature router integration", () => {
     const b36Resp = await Effect.runPromise(
       ConvertFeature.handle({
         env: FAKE_ENV,
-        interaction: makeSlashInteraction([
+        interaction: makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "Z" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "b36 -> dec" },
         ]),
@@ -451,6 +680,46 @@ describe("ConvertFeature router integration", () => {
     const b36Data = Option.getOrThrow(extractMessage(b36Resp));
 
     expect(b36Data.embeds?.[0]?.title).toBe("Z₃₆ = 35₁₀");
+
+    const romanToDec = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "MMXXVI" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "roman -> dec" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(romanToDec)).embeds?.[0]?.title).toBe(
+      "MMXXVI = 2026₁₀",
+    );
+
+    const decToRoman = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "1994" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "dec -> roman" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(decToRoman)).embeds?.[0]?.title).toBe(
+      "1994₁₀ = MCMXCIV",
+    );
+
+    const hexToRoman = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "0xFF" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> roman" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(hexToRoman)).embeds?.[0]?.title).toBe("FF₁₆ = CCLV");
   });
 
   test("converts timezones with DST, Unix timestamps, Discord timestamps, and PT vs pt disambiguation", async () => {
@@ -460,7 +729,7 @@ describe("ConvertFeature router integration", () => {
       handleConvertWithDeps(
         {
           env: FAKE_ENV,
-          interaction: makeSlashInteraction([
+          interaction: makeIndexInteraction([
             { name: "value", type: ApplicationCommandOptionType.enums.String, value: "14:30" },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "ICT -> EST" },
           ]),
@@ -479,7 +748,7 @@ describe("ConvertFeature router integration", () => {
       handleConvertWithDeps(
         {
           env: FAKE_ENV,
-          interaction: makeSlashInteraction([
+          interaction: makeIndexInteraction([
             {
               name: "value",
               type: ApplicationCommandOptionType.enums.String,
@@ -505,7 +774,7 @@ describe("ConvertFeature router integration", () => {
       handleConvertWithDeps(
         {
           env: FAKE_ENV,
-          interaction: makeSlashInteraction([
+          interaction: makeIndexInteraction([
             {
               name: "value",
               type: ApplicationCommandOptionType.enums.String,
@@ -525,7 +794,7 @@ describe("ConvertFeature router integration", () => {
     const ptCss = await Effect.runPromise(
       ConvertFeature.handle({
         env: FAKE_ENV,
-        interaction: makeSlashInteraction([
+        interaction: makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "12" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "pt -> px" },
         ]),
@@ -538,7 +807,7 @@ describe("ConvertFeature router integration", () => {
       handleConvertWithDeps(
         {
           env: FAKE_ENV,
-          interaction: makeSlashInteraction([
+          interaction: makeIndexInteraction([
             { name: "value", type: ApplicationCommandOptionType.enums.String, value: "09:00" },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "PT -> UTC" },
           ]),
@@ -560,13 +829,18 @@ describe("ConvertFeature router integration", () => {
       ["3.14", "dec -> hex"],
       ["not-a-time", "ICT -> EST"],
       ["25:99", "UTC -> JST"],
+      ["#ZZZZZZ", "hex -> int"],
+      ["99999999", "int -> hex"],
+      ["rgb(300, 0, 0)", "rgb -> hex"],
+      ["IIII", "roman -> dec"],
+      ["4000", "dec -> roman"],
     ];
 
     for (const [value, pair] of cases) {
       const resp = await Effect.runPromise(
         ConvertFeature.handle({
           env: FAKE_ENV,
-          interaction: makeSlashInteraction([
+          interaction: makeIndexInteraction([
             { name: "value", type: ApplicationCommandOptionType.enums.String, value },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: pair },
           ]),
@@ -586,13 +860,14 @@ describe("ConvertFeature router integration", () => {
       ["FF", "hex -> km"],
       ["14:30", "ICT -> USD"],
       ["1010", "bin -> UTC"],
+      ["rgb(1, 2, 3)", "rgb -> USD"],
     ];
 
     for (const [value, pair] of crossDomainPairs) {
       const resp = await Effect.runPromise(
         ConvertFeature.handle({
           env: FAKE_ENV,
-          interaction: makeSlashInteraction([
+          interaction: makeIndexInteraction([
             { name: "value", type: ApplicationCommandOptionType.enums.String, value },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: pair },
           ]),

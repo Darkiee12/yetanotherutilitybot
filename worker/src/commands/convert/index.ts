@@ -4,6 +4,7 @@ import {
   getBoolOption,
   getFocusedOption,
   getStringOption,
+  getSubcommand,
   InteractionResponse,
 } from "effecord/interactions";
 import { ApplicationIntegrationType } from "effecord/model/application";
@@ -22,11 +23,13 @@ import { FeatureResponse } from "@/registry";
 import type { CommandScope, FeatureDispatchContext, FeatureModule } from "@/registry";
 import { ConvertAutocomplete } from "./autocomplete";
 import { BaseCatalog, BaseConversionOutcome, BaseConverter } from "./base";
+import { ColorCatalog, ColorConversionOutcome, ColorConverter } from "./color";
 import { ConvertConstants } from "./constants";
 import { CurrencyCatalog, CurrencyConverter } from "./currency";
 import type { CurrencyRateFetcher } from "./currency";
 import { ConversionOutcome, ConvertEngine } from "./engine";
 import { NumberFormatter } from "./format";
+import { ConvertHelp } from "./help";
 import { PairParser, PairQuery } from "./parser";
 import { TimeZoneCatalog, TimeZoneConversionOutcome, TimeZoneConverter } from "./timezone";
 import { Units } from "./units";
@@ -51,28 +54,51 @@ const CONVERT_COMMAND_SCOPE: CommandScope = {
 const CONVERT_COMMAND_DEFINITION: CreateApplicationCommandBody = {
   name: ConvertConstants.COMMAND_NAME,
   type: ApplicationCommandType.enums.ChatInput,
-  description: "Convert units, currencies, number bases (2-36), and timezones",
+  description: "Convert units, currencies, number bases (2-36), timezones, and colors",
   integrationTypes: CONVERT_COMMAND_SCOPE.integrationTypes,
   contexts: CONVERT_COMMAND_SCOPE.contexts,
   options: [
     {
-      name: ConvertConstants.OPTION_VALUE,
-      type: ApplicationCommandOptionType.enums.String,
-      description: "Value to convert (number, base digits, or time/timestamp)",
-      required: true,
+      name: ConvertConstants.SUBCOMMAND_INDEX,
+      type: ApplicationCommandOptionType.enums.SubCommand,
+      description:
+        "Convert a value between compatible units, currencies, bases, timezones, or colors",
+      options: [
+        {
+          name: ConvertConstants.OPTION_VALUE,
+          type: ApplicationCommandOptionType.enums.String,
+          description: "Value to convert (number, base digits, time/timestamp, or color)",
+          required: true,
+        },
+        {
+          name: ConvertConstants.OPTION_UNIT,
+          type: ApplicationCommandOptionType.enums.String,
+          description: "Conversion pair (e.g. MiB -> MB, USD -> VND, hex -> int, ICT -> EST)",
+          required: true,
+          autocomplete: true,
+        },
+        {
+          name: ConvertConstants.OPTION_EPHEMERAL,
+          type: ApplicationCommandOptionType.enums.Boolean,
+          description: "Only show the result to you (default: false)",
+          required: false,
+        },
+      ],
     },
     {
-      name: ConvertConstants.OPTION_UNIT,
-      type: ApplicationCommandOptionType.enums.String,
-      description: "Conversion pair (e.g. km -> mi, USD -> VND, hex -> dec, ICT -> EST)",
-      required: true,
-      autocomplete: true,
-    },
-    {
-      name: ConvertConstants.OPTION_EPHEMERAL,
-      type: ApplicationCommandOptionType.enums.Boolean,
-      description: "Only show the result to you (default: false)",
-      required: false,
+      name: ConvertConstants.SUBCOMMAND_HELP,
+      type: ApplicationCommandOptionType.enums.SubCommand,
+      description: "List all supported units, currencies, bases, timezones, and colors (ephemeral)",
+      options: [
+        {
+          name: ConvertConstants.OPTION_CATEGORY,
+          type: ApplicationCommandOptionType.enums.String,
+          description:
+            "Optional category to inspect (e.g. data_storage, color, currency, timezone)",
+          required: false,
+          autocomplete: true,
+        },
+      ],
     },
   ],
 };
@@ -95,11 +121,12 @@ const buildSuccessResponse = (
   title: string,
   description: string,
   isEphemeral: boolean,
+  embedColor: number = ConvertConstants.EMBED_COLOR_SUCCESS,
 ): FeatureResponse => {
   const embed = EmbedBuilder.make({
     title,
     description,
-    color: ConvertConstants.EMBED_COLOR_SUCCESS,
+    color: embedColor,
   });
 
   return FeatureResponse.Json({
@@ -112,13 +139,24 @@ const buildSuccessResponse = (
 const dispatchAutocomplete = (
   interaction: ApplicationCommandAutocompleteInteraction,
 ): Effect.Effect<FeatureResponse> => {
-  const query = getFocusedOption(interaction.data).pipe(
-    Option.filter((opt) => opt.name === ConvertConstants.OPTION_UNIT),
-    Option.map((opt) => String(opt.value)),
-    Option.getOrElse(() => ""),
-  );
+  const focusedOpt = getFocusedOption(interaction.data);
 
-  const choices = ConvertAutocomplete.suggest(query);
+  const choices = Option.match(focusedOpt, {
+    onNone: () => ConvertAutocomplete.defaultChoices(),
+    onSome: (opt) => {
+      const query = String(opt.value);
+
+      if (opt.name === ConvertConstants.OPTION_CATEGORY) {
+        return ConvertHelp.suggestCategories(query);
+      }
+
+      if (opt.name === ConvertConstants.OPTION_UNIT) {
+        return ConvertAutocomplete.suggest(query);
+      }
+
+      return [];
+    },
+  });
 
   return Effect.succeed(
     FeatureResponse.Json({
@@ -136,6 +174,9 @@ const describeToken = (token: string): Option.Option<TokenDescriptor> =>
   CurrencyCatalog.lookup(token).pipe(
     Option.map((c) => ({ name: c.name, domain: "currency" })),
     Option.orElse(() =>
+      ColorCatalog.lookup(token).pipe(Option.map((c) => ({ name: c.name, domain: "color" }))),
+    ),
+    Option.orElse(() =>
       BaseCatalog.lookup(token).pipe(Option.map((b) => ({ name: b.name, domain: "number base" }))),
     ),
     Option.orElse(() =>
@@ -151,12 +192,12 @@ const renderUnitOutcome = (outcome: ConversionOutcome, isEphemeral: boolean): Fe
     InvalidSyntax: ({ raw }) =>
       buildErrorResponse(
         "Invalid Conversion Format",
-        `Could not parse \`${raw.slice(0, 80)}\`. Use \`from -> to\` (for example \`km -> mi\`, \`USD -> VND\`, \`hex -> dec\`, or \`ICT -> EST\`).`,
+        `Could not parse \`${raw.slice(0, 80)}\`. Use \`from -> to\` (for example \`km -> mi\`, \`USD -> VND\`, \`hex -> int\`, \`hex -> dec\`, or \`ICT -> EST\`).`,
       ),
     UnknownUnit: ({ token }) =>
       buildErrorResponse(
         "Unknown Unit",
-        `Unrecognized unit \`${token.slice(0, 40)}\`. Pick a pair from the autocomplete list.`,
+        `Unrecognized unit \`${token.slice(0, 40)}\`. Pick a pair from autocomplete or run \`/convert help\`.`,
       ),
     IncompatibleDimensions: ({ from, to }) =>
       buildErrorResponse(
@@ -241,6 +282,30 @@ const dispatchPair = (
     );
   }
 
+  const leftColor = ColorCatalog.lookup(left);
+  const rightColor = ColorCatalog.lookup(right);
+
+  if (Option.isSome(leftColor) && Option.isSome(rightColor)) {
+    const outcome = ColorConverter.convert(rawValue, leftColor.value, rightColor.value);
+
+    return Effect.succeed(
+      ColorConversionOutcome.$match(outcome, {
+        InvalidValueType: ({ raw, from }) =>
+          buildErrorResponse(
+            "Invalid Value Type",
+            `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** value. Examples: \`#5865F2\`, \`5793266\`, \`rgb(88, 101, 242)\`, \`hsl(235, 86%, 65%)\`, \`cmyk(64%, 58%, 0%, 5%)\`, \`oklch(0.585 0.204 273.5)\`.`,
+          ),
+        Success: ({ inputFormatted, outputFormatted, rgbInt, from, to }) =>
+          buildSuccessResponse(
+            ColorConverter.formatEquation(inputFormatted, outputFormatted),
+            ColorConverter.formatLegend(from, to),
+            isEphemeral,
+            rgbInt,
+          ),
+      }),
+    );
+  }
+
   const leftBase = BaseCatalog.lookup(left);
   const rightBase = BaseCatalog.lookup(right);
 
@@ -249,10 +314,10 @@ const dispatchPair = (
 
     return Effect.succeed(
       BaseConversionOutcome.$match(outcome, {
-        InvalidValueType: ({ raw, from }) =>
+        InvalidValueType: ({ raw, from, to }) =>
           buildErrorResponse(
             "Invalid Value Type",
-            `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** integer. Use base-${from.radix} digits (optional sign and \`0x\`/\`0b\`/\`0o\` prefix).`,
+            `\`${raw.slice(0, 60)}\` is not valid for **${from.name} -> ${to.name}**. Use valid digits for ${from.name} (Roman numerals support 1-3999).`,
           ),
         Success: ({ inputFormatted, outputFormatted, from, to }) =>
           buildSuccessResponse(
@@ -369,15 +434,48 @@ const dispatchSlashCommand = (
 ): Effect.Effect<FeatureResponse> => {
   if (interaction.data.type !== ApplicationCommandType.enums.ChatInput) {
     return Effect.succeed(
-      buildErrorResponse("Unsupported Command", "Use `/convert <value> <unit>`."),
+      buildErrorResponse("Unsupported Command", "Use `/convert index` or `/convert help`."),
     );
   }
 
-  const valueOpt = getStringOption(interaction.data, ConvertConstants.OPTION_VALUE);
-  const unitOpt = getStringOption(interaction.data, ConvertConstants.OPTION_UNIT);
+  const subcommandOpt = getSubcommand(interaction.data);
+
+  if (Option.isNone(subcommandOpt)) {
+    return Effect.succeed(
+      buildErrorResponse(
+        "Missing Subcommand",
+        "Use `/convert index <value> <unit>` or `/convert help`.",
+      ),
+    );
+  }
+
+  const subcommand = subcommandOpt.value;
+
+  if (subcommand.name === ConvertConstants.SUBCOMMAND_HELP) {
+    const categoryOpt = getStringOption(subcommand.options, ConvertConstants.OPTION_CATEGORY);
+    const help = ConvertHelp.render(categoryOpt);
+
+    return Effect.succeed(
+      help.isError
+        ? buildErrorResponse(help.title, help.description)
+        : buildSuccessResponse(help.title, help.description, true),
+    );
+  }
+
+  if (subcommand.name !== ConvertConstants.SUBCOMMAND_INDEX) {
+    return Effect.succeed(
+      buildErrorResponse(
+        "Unknown Subcommand",
+        `Unsupported subcommand \`${subcommand.name}\`. Use \`/convert index\` or \`/convert help\`.`,
+      ),
+    );
+  }
+
+  const valueOpt = getStringOption(subcommand.options, ConvertConstants.OPTION_VALUE);
+  const unitOpt = getStringOption(subcommand.options, ConvertConstants.OPTION_UNIT);
 
   const isEphemeral = Option.getOrElse(
-    getBoolOption(interaction.data, ConvertConstants.OPTION_EPHEMERAL),
+    getBoolOption(subcommand.options, ConvertConstants.OPTION_EPHEMERAL),
     () => false,
   );
 

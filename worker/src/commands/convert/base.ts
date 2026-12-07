@@ -8,74 +8,65 @@ import {
   String as Str,
 } from "effect";
 
+export type BaseKind = Data.TaggedEnum<{
+  readonly Radix: {
+    readonly radix: number;
+  };
+  readonly Roman: {};
+}>;
+
+export const BaseKind = Data.taggedEnum<BaseKind>();
+
 export interface BaseDefinition {
   readonly code: string;
-  readonly radix: number;
+  readonly kind: BaseKind;
   readonly name: string;
   readonly priority: number;
   readonly aliases: ReadonlyArray<string>;
 }
 
+const radixDef = (
+  code: string,
+  radix: number,
+  name: string,
+  priority: number,
+  aliases: ReadonlyArray<string>,
+): BaseDefinition => ({
+  code,
+  kind: BaseKind.Radix({ radix }),
+  name,
+  priority,
+  aliases,
+});
+
 const SPECIAL_BASES: ReadonlyArray<BaseDefinition> = [
+  radixDef("bin", 2, "Binary (base 2)", 1, ["binary", "base2", "base-2", "b2"]),
+  radixDef("dec", 10, "Decimal (base 10)", 2, ["decimal", "base10", "base-10", "b10"]),
+  radixDef("hex", 16, "Hexadecimal (base 16)", 3, ["hexadecimal", "base16", "base-16", "b16"]),
+  radixDef("oct", 8, "Octal (base 8)", 4, ["octal", "base8", "base-8", "b8"]),
   {
-    code: "bin",
-    radix: 2,
-    name: "Binary (base 2)",
-    priority: 1,
-    aliases: ["binary", "base2", "base-2", "b2"],
-  },
-  {
-    code: "dec",
-    radix: 10,
-    name: "Decimal (base 10)",
-    priority: 2,
-    aliases: ["decimal", "base10", "base-10", "b10"],
-  },
-  {
-    code: "hex",
-    radix: 16,
-    name: "Hexadecimal (base 16)",
-    priority: 3,
-    aliases: ["hexadecimal", "base16", "base-16", "b16"],
-  },
-  {
-    code: "oct",
-    radix: 8,
-    name: "Octal (base 8)",
-    priority: 4,
-    aliases: ["octal", "base8", "base-8", "b8"],
-  },
-  {
-    code: "b36",
-    radix: 36,
-    name: "Base 36",
+    code: "roman",
+    kind: BaseKind.Roman(),
+    name: "Roman Numerals (1-3999)",
     priority: 5,
-    aliases: ["base36", "base-36"],
+    aliases: ["roman numeral", "roman numerals", "rom"],
   },
-  {
-    code: "b32",
-    radix: 32,
-    name: "Base 32",
-    priority: 6,
-    aliases: ["base32", "base-32"],
-  },
-  {
-    code: "ter",
-    radix: 3,
-    name: "Ternary (base 3)",
-    priority: 7,
-    aliases: ["ternary", "base3", "base-3", "b3"],
-  },
-  {
-    code: "b12",
-    radix: 12,
-    name: "Duodecimal (base 12)",
-    priority: 8,
-    aliases: ["duodecimal", "dozenal", "base12", "base-12"],
-  },
+  radixDef("b36", 36, "Base 36", 6, ["base36", "base-36"]),
+  radixDef("b32", 32, "Base 32", 7, ["base32", "base-32"]),
+  radixDef("ter", 3, "Ternary (base 3)", 8, ["ternary", "base3", "base-3", "b3"]),
+  radixDef("b12", 12, "Duodecimal (base 12)", 9, ["duodecimal", "dozenal", "base12", "base-12"]),
 ];
 
-const SPECIAL_RADICES = new Set(Arr.map(SPECIAL_BASES, (b) => b.radix));
+const SPECIAL_RADICES = new Set(
+  Arr.getSomes(
+    Arr.map(SPECIAL_BASES, (b) =>
+      BaseKind.$match(b.kind, {
+        Radix: ({ radix }) => Option.some(radix),
+        Roman: () => Option.none(),
+      }),
+    ),
+  ),
+);
 
 const OTHER_BASES: ReadonlyArray<BaseDefinition> = Arr.getSomes(
   Arr.map(
@@ -83,13 +74,12 @@ const OTHER_BASES: ReadonlyArray<BaseDefinition> = Arr.getSomes(
     (radix) =>
       SPECIAL_RADICES.has(radix)
         ? Option.none()
-        : Option.some({
-            code: `b${radix}`,
-            radix,
-            name: `Base ${radix}`,
-            priority: 10 + radix,
-            aliases: [`base${radix}`, `base-${radix}`],
-          }),
+        : Option.some(
+            radixDef(`b${radix}`, radix, `Base ${radix}`, 10 + radix, [
+              `base${radix}`,
+              `base-${radix}`,
+            ]),
+          ),
   ),
 );
 
@@ -195,6 +185,105 @@ const parseBigIntInRadix = (raw: string, radix: number): Option.Option<bigint> =
   );
 };
 
+const ROMAN_PAIRS: ReadonlyArray<readonly [number, string]> = [
+  [1000, "M"],
+  [900, "CM"],
+  [500, "D"],
+  [400, "CD"],
+  [100, "C"],
+  [90, "XC"],
+  [50, "L"],
+  [40, "XL"],
+  [10, "X"],
+  [9, "IX"],
+  [5, "V"],
+  [4, "IV"],
+  [1, "I"],
+];
+
+const ROMAN_VALUES = HashMap.fromIterable<string, number>([
+  ["I", 1],
+  ["V", 5],
+  ["X", 10],
+  ["L", 50],
+  ["C", 100],
+  ["D", 500],
+  ["M", 1000],
+] as const);
+
+const formatRomanBigInt = (value: bigint): Option.Option<string> => {
+  if (value < 1n || value > 3999n) {
+    return Option.none();
+  }
+
+  let remaining = Number(value);
+  let out = "";
+
+  for (const [num, sym] of ROMAN_PAIRS) {
+    while (remaining >= num) {
+      out += sym;
+      remaining -= num;
+    }
+  }
+
+  return Option.some(out);
+};
+
+const parseRoman = (raw: string): Option.Option<bigint> => {
+  const upper = Str.trim(raw).toUpperCase();
+
+  if (upper.length === 0) {
+    return Option.none();
+  }
+
+  const chars = Str.split("")(upper);
+  let total = 0;
+
+  for (let i = 0; i < chars.length; i += 1) {
+    const currOpt = Option.flatMap(Arr.get(chars, i), (ch) => HashMap.get(ROMAN_VALUES, ch));
+
+    if (Option.isNone(currOpt)) {
+      return Option.none();
+    }
+
+    const nextVal = Option.getOrElse(
+      Option.flatMap(Arr.get(chars, i + 1), (ch) => HashMap.get(ROMAN_VALUES, ch)),
+      () => 0,
+    );
+
+    total += currOpt.value < nextVal ? -currOpt.value : currOpt.value;
+  }
+
+  const big = BigInt(total);
+
+  return formatRomanBigInt(big).pipe(
+    Option.filter((canonical) => canonical === upper),
+    Option.as(big),
+  );
+};
+
+const parseValue = (raw: string, kind: BaseKind): Option.Option<bigint> =>
+  BaseKind.$match(kind, {
+    Radix: ({ radix }) => parseBigIntInRadix(raw, radix),
+    Roman: () => parseRoman(raw),
+  });
+
+const formatValue = (value: bigint, kind: BaseKind): Option.Option<string> =>
+  BaseKind.$match(kind, {
+    Radix: ({ radix }) => {
+      const rendered = value.toString(radix);
+
+      return Option.some(radix > 10 ? rendered.toUpperCase() : rendered);
+    },
+    Roman: () => formatRomanBigInt(value),
+  });
+
+const formatToken = (rendered: string, kind: BaseKind): string =>
+  BaseKind.$match(kind, {
+    Radix: ({ radix }) => `${rendered}${toSubscript(radix)}`,
+    Roman: () => rendered,
+  });
+
 export type BaseConversionOutcome = Data.TaggedEnum<{
   readonly Success: {
     readonly inputFormatted: string;
@@ -211,27 +300,26 @@ export type BaseConversionOutcome = Data.TaggedEnum<{
 
 export const BaseConversionOutcome = Data.taggedEnum<BaseConversionOutcome>();
 
-const formatBigInt = (value: bigint, radix: number): string => {
-  const rendered = value.toString(radix);
-
-  return radix > 10 ? rendered.toUpperCase() : rendered;
-};
-
 const convert = (
   rawValue: string,
   from: BaseDefinition,
   to: BaseDefinition,
 ): BaseConversionOutcome =>
-  Option.match(parseBigIntInRadix(rawValue, from.radix), {
-    onNone: () => BaseConversionOutcome.InvalidValueType({ raw: rawValue, from, to }),
-    onSome: (parsed) =>
-      BaseConversionOutcome.Success({
-        inputFormatted: formatBigInt(parsed, from.radix),
-        outputFormatted: formatBigInt(parsed, to.radix),
-        from,
-        to,
-      }),
-  });
+  parseValue(rawValue, from.kind).pipe(
+    Option.flatMap((parsed) =>
+      Option.all([formatValue(parsed, from.kind), formatValue(parsed, to.kind)]),
+    ),
+    Option.match({
+      onNone: () => BaseConversionOutcome.InvalidValueType({ raw: rawValue, from, to }),
+      onSome: ([inputFormatted, outputFormatted]) =>
+        BaseConversionOutcome.Success({
+          inputFormatted,
+          outputFormatted,
+          from,
+          to,
+        }),
+    }),
+  );
 
 const lookup = (token: string): Option.Option<BaseDefinition> => {
   const trimmed = Str.trim(token);
@@ -294,8 +382,7 @@ const formatEquation = (
   outputFormatted: string,
   from: BaseDefinition,
   to: BaseDefinition,
-): string =>
-  `${inputFormatted}${toSubscript(from.radix)} = ${outputFormatted}${toSubscript(to.radix)}`;
+): string => `${formatToken(inputFormatted, from.kind)} = ${formatToken(outputFormatted, to.kind)}`;
 
 const formatLegend = (from: BaseDefinition, to: BaseDefinition): string =>
   `-# ${from.code}: ${from.name} · ${to.code}: ${to.name}`;

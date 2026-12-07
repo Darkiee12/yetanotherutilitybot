@@ -216,6 +216,7 @@ export const TorqueCodeSchema = Schema.Literals(["Nm", "lb_ft", "lb_in", "kgf_m"
 
 export const DataStorageCodeSchema = Schema.Literals([
   "bit",
+  "nibble",
   "kbit",
   "Mbit",
   "Gbit",
