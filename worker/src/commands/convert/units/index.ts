@@ -1,6 +1,18 @@
 import { Array as Arr, HashMap, Option, Order } from "effect";
 import { CSS_UNITS, DATA_STORAGE_UNITS, DATA_TRANSFER_UNITS, RESOLUTION_UNITS } from "./computing";
 import {
+  ACCELERATION_UNITS,
+  DENSITY_UNITS,
+  FLOW_UNITS,
+  ILLUMINANCE_UNITS,
+  INDUCTANCE_UNITS,
+  LUMINANCE_UNITS,
+  MAGNETIC_FLUX_DENSITY_UNITS,
+  RADIATION_ACTIVITY_UNITS,
+  RADIATION_DOSE_UNITS,
+  THERMAL_CONDUCTIVITY_UNITS,
+} from "./engineering";
+import {
   ENERGY_UNITS,
   FORCE_UNITS,
   FUEL_UNITS,
@@ -74,6 +86,16 @@ const BY_DIMENSION = {
   electric_resistance: Arr.sort(ELECTRIC_RESISTANCE_UNITS, byPriority),
   electric_charge: Arr.sort(ELECTRIC_CHARGE_UNITS, byPriority),
   electric_capacitance: Arr.sort(ELECTRIC_CAPACITANCE_UNITS, byPriority),
+  acceleration: Arr.sort(ACCELERATION_UNITS, byPriority),
+  density: Arr.sort(DENSITY_UNITS, byPriority),
+  flow: Arr.sort(FLOW_UNITS, byPriority),
+  magnetic_flux_density: Arr.sort(MAGNETIC_FLUX_DENSITY_UNITS, byPriority),
+  inductance: Arr.sort(INDUCTANCE_UNITS, byPriority),
+  luminance: Arr.sort(LUMINANCE_UNITS, byPriority),
+  illuminance: Arr.sort(ILLUMINANCE_UNITS, byPriority),
+  radiation_dose: Arr.sort(RADIATION_DOSE_UNITS, byPriority),
+  radiation_activity: Arr.sort(RADIATION_ACTIVITY_UNITS, byPriority),
+  thermal_conductivity: Arr.sort(THERMAL_CONDUCTIVITY_UNITS, byPriority),
 } satisfies { readonly [D in UnitDimension]: ReadonlyArray<UnitDefinition<D>> };
 
 const ALL_UNITS: ReadonlyArray<AnyUnit> = [
@@ -103,6 +125,16 @@ const ALL_UNITS: ReadonlyArray<AnyUnit> = [
   ...BY_DIMENSION.electric_resistance,
   ...BY_DIMENSION.electric_charge,
   ...BY_DIMENSION.electric_capacitance,
+  ...BY_DIMENSION.acceleration,
+  ...BY_DIMENSION.density,
+  ...BY_DIMENSION.flow,
+  ...BY_DIMENSION.magnetic_flux_density,
+  ...BY_DIMENSION.inductance,
+  ...BY_DIMENSION.luminance,
+  ...BY_DIMENSION.illuminance,
+  ...BY_DIMENSION.radiation_dose,
+  ...BY_DIMENSION.radiation_activity,
+  ...BY_DIMENSION.thermal_conductivity,
 ];
 
 const BY_EXACT_CODE = HashMap.fromIterable<string, AnyUnit>(
@@ -187,27 +219,48 @@ const sameDimension = (from: AnyUnit, to: AnyUnit): Option.Option<SameDimensionP
     Option.orElse(() => matchDimension("fuel", BY_DIMENSION.fuel, from, to)),
   );
 
-  return spatialOrMechanics.pipe(
-    Option.orElse(() => matchDimension("data_storage", BY_DIMENSION.data_storage, from, to)),
-    Option.orElse(() => matchDimension("data_transfer", BY_DIMENSION.data_transfer, from, to)),
-    Option.orElse(() => matchDimension("sound", BY_DIMENSION.sound, from, to)),
-    Option.orElse(() => matchDimension("resolution", BY_DIMENSION.resolution, from, to)),
-    Option.orElse(() => matchDimension("css", BY_DIMENSION.css, from, to)),
-    Option.orElse(() => matchDimension("frequency", BY_DIMENSION.frequency, from, to)),
-    Option.orElse(() =>
-      matchDimension("electric_current", BY_DIMENSION.electric_current, from, to),
-    ),
-    Option.orElse(() =>
-      matchDimension("electric_potential", BY_DIMENSION.electric_potential, from, to),
-    ),
-    Option.orElse(() =>
-      matchDimension("electric_resistance", BY_DIMENSION.electric_resistance, from, to),
-    ),
-    Option.orElse(() => matchDimension("electric_charge", BY_DIMENSION.electric_charge, from, to)),
-    Option.orElse(() =>
-      matchDimension("electric_capacitance", BY_DIMENSION.electric_capacitance, from, to),
-    ),
-  );
+  return spatialOrMechanics
+    .pipe(
+      Option.orElse(() => matchDimension("data_storage", BY_DIMENSION.data_storage, from, to)),
+      Option.orElse(() => matchDimension("data_transfer", BY_DIMENSION.data_transfer, from, to)),
+      Option.orElse(() => matchDimension("sound", BY_DIMENSION.sound, from, to)),
+      Option.orElse(() => matchDimension("resolution", BY_DIMENSION.resolution, from, to)),
+      Option.orElse(() => matchDimension("css", BY_DIMENSION.css, from, to)),
+      Option.orElse(() => matchDimension("frequency", BY_DIMENSION.frequency, from, to)),
+      Option.orElse(() =>
+        matchDimension("electric_current", BY_DIMENSION.electric_current, from, to),
+      ),
+      Option.orElse(() =>
+        matchDimension("electric_potential", BY_DIMENSION.electric_potential, from, to),
+      ),
+      Option.orElse(() =>
+        matchDimension("electric_resistance", BY_DIMENSION.electric_resistance, from, to),
+      ),
+      Option.orElse(() =>
+        matchDimension("electric_charge", BY_DIMENSION.electric_charge, from, to),
+      ),
+      Option.orElse(() =>
+        matchDimension("electric_capacitance", BY_DIMENSION.electric_capacitance, from, to),
+      ),
+    )
+    .pipe(
+      Option.orElse(() => matchDimension("acceleration", BY_DIMENSION.acceleration, from, to)),
+      Option.orElse(() => matchDimension("density", BY_DIMENSION.density, from, to)),
+      Option.orElse(() => matchDimension("flow", BY_DIMENSION.flow, from, to)),
+      Option.orElse(() =>
+        matchDimension("magnetic_flux_density", BY_DIMENSION.magnetic_flux_density, from, to),
+      ),
+      Option.orElse(() => matchDimension("inductance", BY_DIMENSION.inductance, from, to)),
+      Option.orElse(() => matchDimension("luminance", BY_DIMENSION.luminance, from, to)),
+      Option.orElse(() => matchDimension("illuminance", BY_DIMENSION.illuminance, from, to)),
+      Option.orElse(() => matchDimension("radiation_dose", BY_DIMENSION.radiation_dose, from, to)),
+      Option.orElse(() =>
+        matchDimension("radiation_activity", BY_DIMENSION.radiation_activity, from, to),
+      ),
+      Option.orElse(() =>
+        matchDimension("thermal_conductivity", BY_DIMENSION.thermal_conductivity, from, to),
+      ),
+    );
 };
 
 export const Units = {

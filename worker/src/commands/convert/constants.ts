@@ -1,6 +1,9 @@
+import type { CurrencyCode } from "./currency";
 import type { UnitCode } from "./units";
 
-const DEFAULT_PAIRS: ReadonlyArray<readonly [UnitCode, UnitCode]> = [
+type DefaultPairCode = UnitCode | CurrencyCode;
+
+const DEFAULT_PAIRS: ReadonlyArray<readonly [DefaultPairCode, DefaultPairCode]> = [
   ["km", "mi"],
   ["mi", "km"],
   ["m", "ft"],
@@ -23,9 +26,9 @@ const DEFAULT_PAIRS: ReadonlyArray<readonly [UnitCode, UnitCode]> = [
   ["Mbps", "MBps"],
   ["MBps", "Mbps"],
   ["deg", "rad"],
-  ["h", "min"],
-  ["bar", "psi"],
-  ["px", "rem"],
+  ["USD", "EUR"],
+  ["USD", "VND"],
+  ["EUR", "USD"],
 ];
 
 export const ConvertConstants = {

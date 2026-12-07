@@ -1,7 +1,10 @@
 import { Array as Arr, Option, Order, String as Str } from "effect";
 import { ConvertConstants } from "./constants";
+import { CurrencyCatalog } from "./currency";
+import type { CurrencyDefinition } from "./currency";
 import { PairParser, PairQuery } from "./parser";
-import { type AnyUnit, Units } from "./units";
+import { Units } from "./units";
+import type { AnyUnit } from "./units";
 
 export interface AutocompleteChoice {
   readonly name: string;
@@ -19,6 +22,17 @@ const formatPairLabel = (from: AnyUnit, to: AnyUnit): string =>
 const toChoice = (from: AnyUnit, to: AnyUnit): AutocompleteChoice => ({
   name: formatPairLabel(from, to),
   value: formatPairValue(from, to),
+});
+
+const toCurrencyChoice = (
+  from: CurrencyDefinition,
+  to: CurrencyDefinition,
+): AutocompleteChoice => ({
+  name: `${from.code} -> ${to.code} (${from.name} to ${to.name})`.slice(
+    0,
+    ConvertConstants.AUTOCOMPLETE_LABEL_MAX,
+  ),
+  value: `${from.code} -> ${to.code}`,
 });
 
 const matchesQuery = (unit: AnyUnit, queryLower: string): boolean => {
@@ -73,12 +87,23 @@ const dedupeAndCap = (
     ConvertConstants.AUTOCOMPLETE_LIMIT,
   );
 
+const resolveDefaultChoice = (
+  fromCode: string,
+  toCode: string,
+): Option.Option<AutocompleteChoice> =>
+  Option.all([Units.lookup(fromCode), Units.lookup(toCode)]).pipe(
+    Option.map(([from, to]) => toChoice(from, to)),
+    Option.orElse(() =>
+      Option.all([CurrencyCatalog.lookup(fromCode), CurrencyCatalog.lookup(toCode)]).pipe(
+        Option.map(([from, to]) => toCurrencyChoice(from, to)),
+      ),
+    ),
+  );
+
 const defaultChoices = (): ReadonlyArray<AutocompleteChoice> =>
   Arr.getSomes(
     Arr.map(ConvertConstants.DEFAULT_PAIRS, ([fromCode, toCode]) =>
-      Option.all([Units.lookup(fromCode), Units.lookup(toCode)]).pipe(
-        Option.map(([from, to]) => toChoice(from, to)),
-      ),
+      resolveDefaultChoice(fromCode, toCode),
     ),
   ).slice(0, ConvertConstants.AUTOCOMPLETE_LIMIT);
 
@@ -92,24 +117,62 @@ const targetsForUnit = (from: AnyUnit, rightLower: string): ReadonlyArray<Autoco
   return Arr.map(ranked, (to) => toChoice(from, to));
 };
 
-const suggestForSingle = (left: string): ReadonlyArray<AutocompleteChoice> => {
-  const sources = searchUnits(left).slice(0, ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT);
-  const expanded = Arr.flatMap(sources, (from) => targetsForUnit(from, ""));
+const targetsForCurrency = (
+  from: CurrencyDefinition,
+  rightLower: string,
+): ReadonlyArray<AutocompleteChoice> => {
+  const compatible = Arr.filter(CurrencyCatalog.compatibleTargets(from), (to) =>
+    CurrencyCatalog.matchesQuery(to, rightLower),
+  );
 
-  return dedupeAndCap(expanded);
+  const ranked = Arr.sort(compatible, CurrencyCatalog.orderByScore(rightLower));
+
+  return Arr.map(ranked, (to) => toCurrencyChoice(from, to));
+};
+
+const suggestForSingle = (left: string): ReadonlyArray<AutocompleteChoice> => {
+  const currencySources = CurrencyCatalog.search(left).slice(
+    0,
+    ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT,
+  );
+
+  const unitSources = searchUnits(left).slice(0, ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT);
+
+  const currencyChoices = Arr.flatMap(currencySources, (from) => targetsForCurrency(from, ""));
+  const unitChoices = Arr.flatMap(unitSources, (from) => targetsForUnit(from, ""));
+
+  return dedupeAndCap([...currencyChoices, ...unitChoices]);
 };
 
 const suggestForPair = (left: string, right: string): ReadonlyArray<AutocompleteChoice> => {
   const rightLower = Str.trim(right).toLowerCase();
 
-  const sources = Option.match(Units.lookup(left), {
-    onSome: (exact) => [exact],
-    onNone: () => searchUnits(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT),
-  });
+  const exactCurrency = CurrencyCatalog.lookup(left);
 
-  const expanded = Arr.flatMap(sources, (from) => targetsForUnit(from, rightLower));
+  if (Option.isSome(exactCurrency)) {
+    return dedupeAndCap(targetsForCurrency(exactCurrency.value, rightLower));
+  }
 
-  return dedupeAndCap(expanded);
+  const exactUnit = Units.lookup(left);
+
+  if (Option.isSome(exactUnit)) {
+    return dedupeAndCap(targetsForUnit(exactUnit.value, rightLower));
+  }
+
+  const currencySources = CurrencyCatalog.search(left).slice(
+    0,
+    ConvertConstants.PAIR_QUERY_SOURCE_LIMIT,
+  );
+
+  const unitSources = searchUnits(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT);
+
+  const currencyChoices = Arr.flatMap(currencySources, (from) =>
+    targetsForCurrency(from, rightLower),
+  );
+
+  const unitChoices = Arr.flatMap(unitSources, (from) => targetsForUnit(from, rightLower));
+
+  return dedupeAndCap([...currencyChoices, ...unitChoices]);
 };
 
 const suggest = (rawQuery: string): ReadonlyArray<AutocompleteChoice> =>

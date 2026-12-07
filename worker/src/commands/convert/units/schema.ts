@@ -27,6 +27,16 @@ export const UnitDimensionSchema = Schema.Literals([
   "electric_resistance",
   "electric_charge",
   "electric_capacitance",
+  "acceleration",
+  "density",
+  "flow",
+  "magnetic_flux_density",
+  "inductance",
+  "luminance",
+  "illuminance",
+  "radiation_dose",
+  "radiation_activity",
+  "thermal_conductivity",
 ]);
 
 export type UnitDimension = typeof UnitDimensionSchema.Type;
@@ -281,6 +291,26 @@ export const ElectricChargeCodeSchema = Schema.Literals(["uC", "mC", "coul", "mA
 
 export const ElectricCapacitanceCodeSchema = Schema.Literals(["pF", "nF", "uF", "mF", "farad"]);
 
+export const AccelerationCodeSchema = Schema.Literals(["m_s2", "g0", "ft_s2", "gal_acc"]);
+
+export const DensityCodeSchema = Schema.Literals(["kg_m3", "g_cm3", "g_L", "lb_ft3", "lb_gal"]);
+
+export const FlowCodeSchema = Schema.Literals(["L_s", "L_min", "m3_s", "m3_h", "gpm_us", "cfm"]);
+
+export const MagneticFluxDensityCodeSchema = Schema.Literals(["T", "mT", "uT", "G"]);
+
+export const InductanceCodeSchema = Schema.Literals(["H", "mH", "uH", "nH"]);
+
+export const LuminanceCodeSchema = Schema.Literals(["nit", "fL", "sb"]);
+
+export const IlluminanceCodeSchema = Schema.Literals(["lx", "fc", "ph"]);
+
+export const RadiationDoseCodeSchema = Schema.Literals(["Sv", "mSv", "uSv", "rem_rad"]);
+
+export const RadiationActivityCodeSchema = Schema.Literals(["Bq", "kBq", "MBq", "GBq", "Ci"]);
+
+export const ThermalConductivityCodeSchema = Schema.Literals(["W_mK", "BTU_hftF", "cal_scmC"]);
+
 export type UnitCodeByDimension = {
   readonly distance: typeof DistanceCodeSchema.Type;
   readonly speed: typeof SpeedCodeSchema.Type;
@@ -308,6 +338,16 @@ export type UnitCodeByDimension = {
   readonly electric_resistance: typeof ElectricResistanceCodeSchema.Type;
   readonly electric_charge: typeof ElectricChargeCodeSchema.Type;
   readonly electric_capacitance: typeof ElectricCapacitanceCodeSchema.Type;
+  readonly acceleration: typeof AccelerationCodeSchema.Type;
+  readonly density: typeof DensityCodeSchema.Type;
+  readonly flow: typeof FlowCodeSchema.Type;
+  readonly magnetic_flux_density: typeof MagneticFluxDensityCodeSchema.Type;
+  readonly inductance: typeof InductanceCodeSchema.Type;
+  readonly luminance: typeof LuminanceCodeSchema.Type;
+  readonly illuminance: typeof IlluminanceCodeSchema.Type;
+  readonly radiation_dose: typeof RadiationDoseCodeSchema.Type;
+  readonly radiation_activity: typeof RadiationActivityCodeSchema.Type;
+  readonly thermal_conductivity: typeof ThermalConductivityCodeSchema.Type;
 };
 
 export type UnitCode = UnitCodeByDimension[UnitDimension];

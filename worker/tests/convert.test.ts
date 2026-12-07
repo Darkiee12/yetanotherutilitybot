@@ -15,7 +15,9 @@ import type {
   ApplicationCommandInteraction,
   ApplicationCommandInteractionDataOption,
 } from "effecord/model/interaction";
-import { ConvertFeature } from "@/commands/convert";
+import { ConvertFeature, handleConvertWithFetcher } from "@/commands/convert";
+import { CurrencyFetchError } from "@/commands/convert/currency";
+import type { CurrencyRateFetcher } from "@/commands/convert/currency";
 import { ConvertAutocomplete } from "@/commands/convert/autocomplete";
 import { ConvertConstants } from "@/commands/convert/constants";
 import { ConversionOutcome, ConvertEngine } from "@/commands/convert/engine";
@@ -198,6 +200,19 @@ describe("ConvertEngine conversions", () => {
     ).toBe(true);
   });
 
+  test("converts kitchen-sink engineering, fluids, magnetism, light, radiation, and thermal units", () => {
+    expect(expectSuccess(1, "g0 -> m_s2").output).toBeCloseTo(9.80665, 8);
+    expect(expectSuccess(1, "g_cm3 -> kg_m3").output).toBeCloseTo(1000, 10);
+    expect(expectSuccess(1, "m3_s -> L_s").output).toBeCloseTo(1000, 10);
+    expect(expectSuccess(1, "T -> G").output).toBeCloseTo(10_000, 10);
+    expect(expectSuccess(1, "H -> mH").output).toBeCloseTo(1000, 10);
+    expect(expectSuccess(1, "sb -> nit").output).toBeCloseTo(10_000, 10);
+    expect(expectSuccess(1, "ph -> lx").output).toBeCloseTo(10_000, 10);
+    expect(expectSuccess(1, "Sv -> rem_rad").output).toBeCloseTo(100, 10);
+    expect(expectSuccess(1, "Ci -> Bq").output).toBeCloseTo(3.7e10, 1);
+    expect(expectSuccess(1, "cal_scmC -> W_mK").output).toBeCloseTo(418.4, 8);
+  });
+
   test("rejects meaningless cross-dimension pairs like angstrom to celsius", () => {
     const incompatible = ConvertEngine.convert(10, "A -> C");
 
@@ -304,5 +319,92 @@ describe("ConvertFeature router integration", () => {
     );
     expect(publicData.flags?.has("Ephemeral") ?? false).toBe(false);
     expect(ephemeralData.flags?.has("Ephemeral") ?? false).toBe(true);
+  });
+
+  test("suggests currencies in autocomplete without mixing physical units", () => {
+    const currencySuggestions = ConvertAutocomplete.suggest("usd -> vn");
+
+    expect(currencySuggestions.some((c) => c.value === "USD -> VND")).toBe(true);
+    expect(currencySuggestions.every((c) => !c.value.endsWith("-> km"))).toBe(true);
+  });
+
+  test("converts live currency with dated -# legend and rejects currency-to-unit pairs", async () => {
+    const stubFetcher: CurrencyRateFetcher = (from, to) =>
+      Effect.succeed({
+        date: "2026-12-08",
+        base: from,
+        quote: to,
+        rate: 25_400,
+      });
+
+    const failingFetcher: CurrencyRateFetcher = () =>
+      Effect.fail(new CurrencyFetchError({ reason: "upstream timeout" }));
+
+    const extractMessage = (resp: FeatureResponse) =>
+      FeatureResponse.$match(resp, {
+        Json: ({ body }) =>
+          Match.value(body).pipe(
+            Match.when({ type: InteractionCallbackType.enums.ChannelMessageWithSource }, (msg) =>
+              Option.some(msg.data),
+            ),
+            Match.orElse(() => Option.none()),
+          ),
+        Multipart: () => Option.none(),
+        Deferred: () => Option.none(),
+      });
+
+    const okResp = await Effect.runPromise(
+      handleConvertWithFetcher(
+        {
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 100 },
+            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> VND" },
+          ]),
+        },
+        stubFetcher,
+      ),
+    );
+
+    const okData = Option.getOrThrow(extractMessage(okResp));
+
+    expect(okData.embeds?.[0]?.title).toBe("100 USD = 2540000 VND");
+    expect(okData.embeds?.[0]?.description).toBe(
+      "1 USD = 25400 VND\n-# USD: US Dollar ($) · VND: Vietnamese Dong (₫) · Rate as of 2026-12-08 (Frankfurter)",
+    );
+
+    const mixedResp = await Effect.runPromise(
+      handleConvertWithFetcher(
+        {
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 10 },
+            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> km" },
+          ]),
+        },
+        stubFetcher,
+      ),
+    );
+
+    const mixedData = Option.getOrThrow(extractMessage(mixedResp));
+
+    expect(mixedData.embeds?.[0]?.title).toBe("Incompatible Units");
+
+    const failResp = await Effect.runPromise(
+      handleConvertWithFetcher(
+        {
+          env: FAKE_ENV,
+          interaction: makeSlashInteraction([
+            { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 10 },
+            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> EUR" },
+          ]),
+        },
+        failingFetcher,
+      ),
+    );
+
+    const failData = Option.getOrThrow(extractMessage(failResp));
+
+    expect(failData.embeds?.[0]?.title).toBe("Currency Rate Unavailable");
   });
 });

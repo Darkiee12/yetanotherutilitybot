@@ -1,5 +1,6 @@
 import { Array as Arr, HashMap, Option, String as Str } from "effect";
 import { ConvertConstants } from "./constants";
+import type { CurrencyDefinition } from "./currency";
 import type { AnyUnit } from "./units";
 
 const SUPERSCRIPT_MAP = HashMap.fromIterable<string, string>([
@@ -62,9 +63,25 @@ const formatEquation = (input: number, output: number, from: AnyUnit, to: AnyUni
 const formatUnitLegend = (from: AnyUnit, to: AnyUnit): string =>
   `-# ${from.symbol}: ${from.name} (${from.system}) · ${to.symbol}: ${to.name} (${to.system})`;
 
+const formatCurrencyEquation = (
+  input: number,
+  output: number,
+  from: CurrencyDefinition,
+  to: CurrencyDefinition,
+): string => `${format(input)} ${from.code} = ${format(output)} ${to.code}`;
+
+const formatCurrencyLegend = (
+  from: CurrencyDefinition,
+  to: CurrencyDefinition,
+  rateDate: string,
+): string =>
+  `-# ${from.code}: ${from.name} (${from.symbol}) · ${to.code}: ${to.name} (${to.symbol}) · Rate as of ${rateDate} (Frankfurter)`;
+
 export const NumberFormatter = {
   toSuperscript,
   format,
   formatEquation,
   formatUnitLegend,
+  formatCurrencyEquation,
+  formatCurrencyLegend,
 } as const;
