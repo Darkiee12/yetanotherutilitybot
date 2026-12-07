@@ -3,6 +3,8 @@ import { BaseCatalog } from "./base";
 import type { BaseDefinition } from "./base";
 import { ColorCatalog } from "./color";
 import type { ColorFormatDefinition } from "./color";
+import { ComplexCatalog } from "./complex";
+import type { ComplexFormatDefinition } from "./complex";
 import { ConvertConstants } from "./constants";
 import { CurrencyCatalog } from "./currency";
 import type { CurrencyDefinition } from "./currency";
@@ -60,6 +62,17 @@ const toTimeZoneChoice = (from: TimeZoneEntry, to: TimeZoneEntry): AutocompleteC
 const toColorChoice = (
   from: ColorFormatDefinition,
   to: ColorFormatDefinition,
+): AutocompleteChoice => ({
+  name: `${from.label} -> ${to.label} (${from.name} to ${to.name})`.slice(
+    0,
+    ConvertConstants.AUTOCOMPLETE_LABEL_MAX,
+  ),
+  value: `${from.code} -> ${to.code}`,
+});
+
+const toComplexChoice = (
+  from: ComplexFormatDefinition,
+  to: ComplexFormatDefinition,
 ): AutocompleteChoice => ({
   name: `${from.label} -> ${to.label} (${from.name} to ${to.name})`.slice(
     0,
@@ -146,6 +159,11 @@ const resolveDefaultChoice = (
         Option.map(([from, to]) => toColorChoice(from, to)),
       ),
     ),
+    Option.orElse(() =>
+      Option.all([ComplexCatalog.lookup(fromCode), ComplexCatalog.lookup(toCode)]).pipe(
+        Option.map(([from, to]) => toComplexChoice(from, to)),
+      ),
+    ),
   );
 
 const defaultChoices = (): ReadonlyArray<AutocompleteChoice> =>
@@ -217,6 +235,19 @@ const targetsForColor = (
   return Arr.map(ranked, (to) => toColorChoice(from, to));
 };
 
+const targetsForComplex = (
+  from: ComplexFormatDefinition,
+  rightLower: string,
+): ReadonlyArray<AutocompleteChoice> => {
+  const compatible = Arr.filter(ComplexCatalog.compatibleTargets(from), (to) =>
+    ComplexCatalog.matchesQuery(to, rightLower),
+  );
+
+  const ranked = Arr.sort(compatible, ComplexCatalog.orderByScore(rightLower));
+
+  return Arr.map(ranked, (to) => toComplexChoice(from, to));
+};
+
 const suggestForSingle = (left: string): ReadonlyArray<AutocompleteChoice> => {
   const currencySources = CurrencyCatalog.search(left).slice(
     0,
@@ -224,6 +255,11 @@ const suggestForSingle = (left: string): ReadonlyArray<AutocompleteChoice> => {
   );
 
   const colorSources = ColorCatalog.search(left).slice(
+    0,
+    ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT,
+  );
+
+  const complexSources = ComplexCatalog.search(left).slice(
     0,
     ConvertConstants.SINGLE_QUERY_SOURCE_LIMIT,
   );
@@ -239,6 +275,7 @@ const suggestForSingle = (left: string): ReadonlyArray<AutocompleteChoice> => {
 
   const currencyChoices = Arr.flatMap(currencySources, (from) => targetsForCurrency(from, ""));
   const colorChoices = Arr.flatMap(colorSources, (from) => targetsForColor(from, ""));
+  const complexChoices = Arr.flatMap(complexSources, (from) => targetsForComplex(from, ""));
   const baseChoices = Arr.flatMap(baseSources, (from) => targetsForBase(from, ""));
   const tzChoices = Arr.flatMap(tzSources, (from) => targetsForTimeZone(from, ""));
   const unitChoices = Arr.flatMap(unitSources, (from) => targetsForUnit(from, ""));
@@ -246,6 +283,7 @@ const suggestForSingle = (left: string): ReadonlyArray<AutocompleteChoice> => {
   return dedupeAndCap([
     ...currencyChoices,
     ...colorChoices,
+    ...complexChoices,
     ...baseChoices,
     ...tzChoices,
     ...unitChoices,
@@ -279,6 +317,12 @@ const suggestForPair = (left: string, right: string): ReadonlyArray<Autocomplete
     return dedupeAndCap(targetsForBase(exactBase.value, rightLower));
   }
 
+  const exactComplex = ComplexCatalog.lookup(left);
+
+  if (Option.isSome(exactComplex)) {
+    return dedupeAndCap(targetsForComplex(exactComplex.value, rightLower));
+  }
+
   const exactUnit = Units.lookup(left);
   const exactTz = TimeZoneCatalog.lookup(left);
 
@@ -306,6 +350,12 @@ const suggestForPair = (left: string, right: string): ReadonlyArray<Autocomplete
   );
 
   const colorSources = ColorCatalog.search(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT);
+
+  const complexSources = ComplexCatalog.search(left).slice(
+    0,
+    ConvertConstants.PAIR_QUERY_SOURCE_LIMIT,
+  );
+
   const baseSources = BaseCatalog.search(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT);
   const tzSources = TimeZoneCatalog.search(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT);
   const unitSources = searchUnits(left).slice(0, ConvertConstants.PAIR_QUERY_SOURCE_LIMIT);
@@ -315,6 +365,7 @@ const suggestForPair = (left: string, right: string): ReadonlyArray<Autocomplete
   );
 
   const colorChoices = Arr.flatMap(colorSources, (from) => targetsForColor(from, rightLower));
+  const complexChoices = Arr.flatMap(complexSources, (from) => targetsForComplex(from, rightLower));
   const baseChoices = Arr.flatMap(baseSources, (from) => targetsForBase(from, rightLower));
   const tzChoices = Arr.flatMap(tzSources, (from) => targetsForTimeZone(from, rightLower));
   const unitChoices = Arr.flatMap(unitSources, (from) => targetsForUnit(from, rightLower));
@@ -322,6 +373,7 @@ const suggestForPair = (left: string, right: string): ReadonlyArray<Autocomplete
   return dedupeAndCap([
     ...currencyChoices,
     ...colorChoices,
+    ...complexChoices,
     ...baseChoices,
     ...tzChoices,
     ...unitChoices,

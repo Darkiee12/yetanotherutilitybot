@@ -307,6 +307,7 @@ describe("ConvertAutocomplete", () => {
     expect(choices.some((c) => c.value === "hex -> dec")).toBe(true);
     expect(choices.some((c) => c.value === "ICT -> EST")).toBe(true);
     expect(choices.some((c) => c.value === "chex -> int")).toBe(true);
+    expect(choices.some((c) => c.value === "alg -> trig_deg")).toBe(true);
   });
 
   test("suggests only compatible targets within each domain without cross-domain mixing", () => {
@@ -819,6 +820,108 @@ describe("ConvertFeature router integration", () => {
     expect(Option.getOrThrow(extractMessage(ptTz)).embeds?.[0]?.title).toBe("09:00 PT = 17:00 UTC");
   });
 
+  test("converts complex numbers between algebraic (i/j), trigonometric, polar (@, <, ∠), and Euler forms", async () => {
+    const algToTrig = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "1+j" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "alg -> trig" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(algToTrig)).embeds?.[0]?.title).toBe(
+      "1 + i = 1.414214(cos 45° + i sin 45°)",
+    );
+
+    const algToPolar = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "3+4i" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "alg -> polar" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(algToPolar)).embeds?.[0]?.title).toBe(
+      "3 + 4i = 5∠53.1301°",
+    );
+
+    const atToAlg = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "5 @ 90" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "polar -> alg" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(atToAlg)).embeds?.[0]?.title).toBe("5∠90° = 5i");
+
+    const ltToAlg = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "2 < 180" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "polar -> alg" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(ltToAlg)).embeds?.[0]?.title).toBe("2∠180° = -2");
+
+    const trigToAlg = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          {
+            name: "value",
+            type: ApplicationCommandOptionType.enums.String,
+            value: "2(cos 60° + j sin 60°)",
+          },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "trig -> alg" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(trigToAlg)).embeds?.[0]?.title).toBe(
+      "2(cos 60° + i sin 60°) = 1 + 1.732051i",
+    );
+
+    const expToAlg = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeIndexInteraction([
+          {
+            name: "value",
+            type: ApplicationCommandOptionType.enums.String,
+            value: "1e^(1.5707963267948966i)",
+          },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "exp -> alg" },
+        ]),
+      }),
+    );
+
+    expect(Option.getOrThrow(extractMessage(expToAlg)).embeds?.[0]?.title).toBe(
+      "1·e^(1.570796i) = i",
+    );
+
+    const complexHelp = await Effect.runPromise(
+      ConvertFeature.handle({
+        env: FAKE_ENV,
+        interaction: makeHelpInteraction("complex"),
+      }),
+    );
+
+    const complexHelpData = Option.getOrThrow(extractMessage(complexHelp));
+
+    expect(complexHelpData.flags?.has("Ephemeral") ?? false).toBe(true);
+    expect(complexHelpData.embeds?.[0]?.title).toBe("Complex Numbers (7 forms)");
+  });
+
   test("returns Invalid Value Type when value does not match target domain type", async () => {
     const cases: ReadonlyArray<readonly [string, string]> = [
       ["not-a-number", "km -> mi"],
@@ -834,6 +937,8 @@ describe("ConvertFeature router integration", () => {
       ["rgb(300, 0, 0)", "rgb -> hex"],
       ["IIII", "roman -> dec"],
       ["4000", "dec -> roman"],
+      ["hello", "alg -> trig"],
+      ["5 @ nope", "polar -> alg"],
     ];
 
     for (const [value, pair] of cases) {
@@ -861,6 +966,7 @@ describe("ConvertFeature router integration", () => {
       ["14:30", "ICT -> USD"],
       ["1010", "bin -> UTC"],
       ["rgb(1, 2, 3)", "rgb -> USD"],
+      ["3+4i", "alg -> km"],
     ];
 
     for (const [value, pair] of crossDomainPairs) {

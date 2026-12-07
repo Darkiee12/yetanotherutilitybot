@@ -24,6 +24,7 @@ import type { CommandScope, FeatureDispatchContext, FeatureModule } from "@/regi
 import { ConvertAutocomplete } from "./autocomplete";
 import { BaseCatalog, BaseConversionOutcome, BaseConverter } from "./base";
 import { ColorCatalog, ColorConversionOutcome, ColorConverter } from "./color";
+import { ComplexCatalog, ComplexConversionOutcome, ComplexConverter } from "./complex";
 import { ConvertConstants } from "./constants";
 import { CurrencyCatalog, CurrencyConverter } from "./currency";
 import type { CurrencyRateFetcher } from "./currency";
@@ -177,6 +178,11 @@ const describeToken = (token: string): Option.Option<TokenDescriptor> =>
       ColorCatalog.lookup(token).pipe(Option.map((c) => ({ name: c.name, domain: "color" }))),
     ),
     Option.orElse(() =>
+      ComplexCatalog.lookup(token).pipe(
+        Option.map((c) => ({ name: c.name, domain: "complex number" })),
+      ),
+    ),
+    Option.orElse(() =>
       BaseCatalog.lookup(token).pipe(Option.map((b) => ({ name: b.name, domain: "number base" }))),
     ),
     Option.orElse(() =>
@@ -301,6 +307,29 @@ const dispatchPair = (
             ColorConverter.formatLegend(from, to),
             isEphemeral,
             rgbInt,
+          ),
+      }),
+    );
+  }
+
+  const leftComplex = ComplexCatalog.lookup(left);
+  const rightComplex = ComplexCatalog.lookup(right);
+
+  if (Option.isSome(leftComplex) && Option.isSome(rightComplex)) {
+    const outcome = ComplexConverter.convert(rawValue, leftComplex.value, rightComplex.value);
+
+    return Effect.succeed(
+      ComplexConversionOutcome.$match(outcome, {
+        InvalidValueType: ({ raw, from }) =>
+          buildErrorResponse(
+            "Invalid Value Type",
+            `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** value. Use \`3+4i\` / \`3+4j\`, \`5 @ 45\`, \`5 < 45\`, \`5∠45°\`, \`5(cos 45° + i sin 45°)\`, or \`5e^(0.785i)\`.`,
+          ),
+        Success: ({ inputFormatted, outputFormatted, from, to }) =>
+          buildSuccessResponse(
+            ComplexConverter.formatEquation(inputFormatted, outputFormatted),
+            ComplexConverter.formatLegend(from, to),
+            isEphemeral,
           ),
       }),
     );

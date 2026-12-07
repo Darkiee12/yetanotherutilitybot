@@ -2,6 +2,7 @@ import { Array as Arr, HashMap, Option, Order, String as Str } from "effect";
 import type { AutocompleteChoice } from "./autocomplete";
 import { BaseCatalog } from "./base";
 import { ColorCatalog } from "./color";
+import { ComplexCatalog } from "./complex";
 import { ConvertConstants } from "./constants";
 import { CurrencyCatalog } from "./currency";
 import { TimeZoneCatalog } from "./timezone";
@@ -78,6 +79,12 @@ const SPECIAL_CATEGORIES: ReadonlyArray<HelpCategoryEntry> = [
     label: "Timezones (IANA, Abbreviations & UTC Offsets)",
     priority: 4,
     aliases: ["tz", "timezones", "time zone", "clock"],
+  },
+  {
+    code: "complex",
+    label: "Complex Numbers (Algebraic, Trig, Polar, Euler)",
+    priority: 5,
+    aliases: ["complex numbers", "phasor", "polar", "trig", "algebraic"],
   },
 ];
 
@@ -204,7 +211,7 @@ const renderOverview = (): HelpEmbedContent => {
   ).join(" · ");
 
   const description = [
-    "Use `/convert index value:<input> unit:<from -> to>` to convert across all five domains:",
+    "Use `/convert index value:<input> unit:<from -> to>` to convert across all six domains:",
     "",
     `**Physical Units** (${DIMENSION_LIST.length} categories · ${Units.all.length} units)`,
     dimSummary,
@@ -220,6 +227,9 @@ const renderOverview = (): HelpEmbedContent => {
     "",
     `**Timezones** (\`timezone\` · ${TimeZoneCatalog.all.length} curated + any IANA / \`UTC±HH:MM\`)`,
     "Accepts `now`, `14:30`, `9:30pm`, `YYYY-MM-DD HH:MM`, Unix sec/ms, or `<t:unix>` — e.g. `14:30` `ICT -> EST`",
+    "",
+    `**Complex Numbers** (\`complex\` · ${ComplexCatalog.all.length} forms)`,
+    "Codes: `alg`, `trig_deg` (`trig`), `trig_rad`, `polar_deg` (`polar`), `polar_rad`, `exp_rad` (`exp`), `exp_deg` — e.g. `3+4i` `alg -> trig`, `5 @ 45` `polar -> alg`",
     "",
     "-# Tip: Run `/convert help category:<name>` to list every unit in a specific category.",
   ].join("\n");
@@ -281,6 +291,16 @@ const renderSpecialCategory = (code: string): Option.Option<HelpEmbedContent> =>
     return Option.some({
       title: `Timezones (${TimeZoneCatalog.all.length} curated + dynamic IANA/UTC)`,
       description: `${zones}\n\nAlso accepts any valid IANA zone (e.g. \`Asia/Tokyo\`) or fixed offset (e.g. \`UTC+05:30\`).\n-# Value accepts \`now\`, \`14:30\`, \`9:30pm\`, \`YYYY-MM-DD HH:MM\`, Unix sec/ms, or \`<t:unix>\`.`,
+      isError: false,
+    });
+  }
+
+  if (code === "complex") {
+    const lines = Arr.map(ComplexCatalog.all, (c) => `\`${c.code}\` (${c.label}) — ${c.name}`);
+
+    return Option.some({
+      title: `Complex Numbers (${ComplexCatalog.all.length} forms)`,
+      description: `${lines.join("\n")}\n\n-# Accepts \`i\` or \`j\` (\`3+4i\`, \`3+4j\`), easy angle input \`5 @ 45\` / \`5 < 45\` / \`5∠45°\`, \`5(cos 45° + i sin 45°)\`, or \`5e^(0.785i)\`.`,
       isError: false,
     });
   }

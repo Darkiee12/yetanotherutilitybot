@@ -2,7 +2,6 @@ const DEFAULT_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["km", "mi"],
   ["mi", "km"],
   ["m", "ft"],
-  ["ft", "m"],
   ["cm", "in"],
   ["in", "cm"],
   ["kg", "lb"],
@@ -24,6 +23,7 @@ const DEFAULT_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["UTC", "ICT"],
   ["chex", "int"],
   ["chex", "rgb"],
+  ["alg", "trig_deg"],
 ];
 
 export const ConvertConstants = {
