@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Match, Schema } from "effect";
+import { Effect, Match, Option, Schema } from "effect";
 import { ApplicationId } from "effecord/model/application";
 import {
   ApplicationCommandOptionType,
@@ -16,8 +16,11 @@ import type {
   ApplicationCommandInteractionDataOption,
 } from "effecord/model/interaction";
 import { ConvertFeature } from "@/commands/convert";
+import { ConvertAutocomplete } from "@/commands/convert/autocomplete";
 import { ConvertConstants } from "@/commands/convert/constants";
 import { ConversionOutcome, ConvertEngine } from "@/commands/convert/engine";
+import { NumberFormatter } from "@/commands/convert/format";
+import { PairParser, PairQuery } from "@/commands/convert/parser";
 import type { WorkerEnv } from "@/env";
 import { botRegistry } from "@/index";
 import { FeatureResponse } from "@/registry";
@@ -84,11 +87,39 @@ const expectSuccess = (value: number, pair: string) =>
     },
   });
 
+describe("PairParser", () => {
+  test("parses empty, single, arrow, to-word, and space queries", () => {
+    expect(PairQuery.$is("Empty")(PairParser.parse("   "))).toBe(true);
+    expect(PairParser.parse("km")).toEqual(PairQuery.Single({ left: "km" }));
+    expect(PairParser.parse("km -> mi")).toEqual(PairQuery.Pair({ left: "km", right: "mi" }));
+    expect(PairParser.parse("km to mi")).toEqual(PairQuery.Pair({ left: "km", right: "mi" }));
+    expect(PairParser.parse("km mi")).toEqual(PairQuery.Pair({ left: "km", right: "mi" }));
+  });
+});
+
+describe("NumberFormatter", () => {
+  test("formats scientific notation with middle dot and Unicode superscripts", () => {
+    expect(NumberFormatter.format(0)).toBe("0");
+    expect(NumberFormatter.format(70)).toBe("70");
+    expect(NumberFormatter.format(1e60)).toBe("1 · 10⁶⁰");
+    expect(NumberFormatter.format(2.54e-8)).toBe("2.54 · 10⁻⁸");
+  });
+
+  test("formats clean equations like 7 cm = 70 mm", () => {
+    const result = expectSuccess(7, "cm -> mm");
+
+    expect(
+      NumberFormatter.formatEquation(result.input, result.output, result.from, result.to),
+    ).toBe("7 cm = 70 mm");
+  });
+});
+
 describe("ConvertEngine conversions", () => {
   test("converts across the full SI distance ladder and Imperial/astronomical units", () => {
     expect(expectSuccess(1, "Qm -> qm").output).toBeCloseTo(1e60, -50);
     expect(expectSuccess(5, "km -> mi").output).toBeCloseTo(3.106855961, 6);
     expect(expectSuccess(1, "in -> cm").output).toBeCloseTo(2.54, 10);
+    expect(expectSuccess(1, "in -> km").output).toBeCloseTo(2.54e-5, 10);
     expect(expectSuccess(10, "A -> nm").output).toBeCloseTo(1, 10);
     expect(expectSuccess(1, "ly -> km").output).toBeCloseTo(9_460_730_472_580.8, 1);
   });
@@ -109,31 +140,31 @@ describe("ConvertEngine conversions", () => {
     expect(expectSuccess(1, "kWh -> MJ").output).toBeCloseTo(3.6, 10);
   });
 
-  test("supports flexible pair separators and rejects cross-dimension pairs", () => {
-    expect(expectSuccess(10, "km to m").output).toBeCloseTo(10_000, 10);
-    expect(expectSuccess(10, "km m").output).toBeCloseTo(10_000, 10);
-
-    const incompatible = ConvertEngine.convert(10, "kg -> km");
+  test("rejects meaningless cross-dimension pairs like angstrom to celsius", () => {
+    const incompatible = ConvertEngine.convert(10, "A -> C");
 
     expect(ConversionOutcome.$is("IncompatibleDimensions")(incompatible)).toBe(true);
+    expect(Option.isSome(expectSuccess(1, "in -> km").linearFactor)).toBe(true);
+    expect(Option.isNone(expectSuccess(0, "C -> F").linearFactor)).toBe(true);
   });
 });
 
-describe("ConvertEngine autocomplete", () => {
+describe("ConvertAutocomplete", () => {
   test("returns 25 default pairs on empty input", () => {
-    const choices = ConvertEngine.suggest("");
+    const choices = ConvertAutocomplete.suggest("");
 
     expect(choices.length).toBe(25);
     expect(choices[0]?.value).toBe("km -> mi");
   });
 
-  test("suggests compatible targets for single-unit and two-sided queries", () => {
-    const single = ConvertEngine.suggest("angstrom");
+  test("suggests only compatible targets for single-unit and two-sided queries", () => {
+    const single = ConvertAutocomplete.suggest("angstrom");
 
     expect(single.length).toBeGreaterThan(0);
     expect(single.every((c) => c.value.startsWith("A -> "))).toBe(true);
+    expect(single.some((c) => c.value.endsWith("-> C"))).toBe(false);
 
-    const twoSided = ConvertEngine.suggest("kcal -> j");
+    const twoSided = ConvertAutocomplete.suggest("kcal -> j");
 
     expect(twoSided.length).toBeGreaterThan(0);
     expect(twoSided.some((c) => c.value === "kcal -> J")).toBe(true);
@@ -171,13 +202,13 @@ describe("ConvertFeature router integration", () => {
     expect(body.type).toBe(InteractionCallbackType.enums.ApplicationCommandAutocompleteResult);
   });
 
-  test("respects ephemeral default false and explicit true", async () => {
+  test("formats 7 cm = 70 mm and respects ephemeral default false vs explicit true", async () => {
     const publicResp = await Effect.runPromise(
       ConvertFeature.handle({
         env: FAKE_ENV,
         interaction: makeSlashInteraction([
-          { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 10 },
-          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "km -> mi" },
+          { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 7 },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
         ]),
       }),
     );
@@ -186,31 +217,31 @@ describe("ConvertFeature router integration", () => {
       ConvertFeature.handle({
         env: FAKE_ENV,
         interaction: makeSlashInteraction([
-          { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 10 },
-          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "km -> mi" },
+          { name: "value", type: ApplicationCommandOptionType.enums.Number, value: 7 },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
           { name: "ephemeral", type: ApplicationCommandOptionType.enums.Boolean, value: true },
         ]),
       }),
     );
 
-    const extractFlags = (resp: FeatureResponse) =>
+    const extractMessage = (resp: FeatureResponse) =>
       FeatureResponse.$match(resp, {
         Json: ({ body }) =>
           Match.value(body).pipe(
-            Match.when(
-              { type: InteractionCallbackType.enums.ChannelMessageWithSource },
-              (msg) => msg.data.flags,
+            Match.when({ type: InteractionCallbackType.enums.ChannelMessageWithSource }, (msg) =>
+              Option.some(msg.data),
             ),
-            Match.orElse(() => undefined),
+            Match.orElse(() => Option.none()),
           ),
-        Multipart: () => undefined,
-        Deferred: () => undefined,
+        Multipart: () => Option.none(),
+        Deferred: () => Option.none(),
       });
 
-    const publicFlags = extractFlags(publicResp);
-    const ephemeralFlags = extractFlags(ephemeralResp);
+    const publicData = Option.getOrThrow(extractMessage(publicResp));
+    const ephemeralData = Option.getOrThrow(extractMessage(ephemeralResp));
 
-    expect(publicFlags?.has("Ephemeral") ?? false).toBe(false);
-    expect(ephemeralFlags?.has("Ephemeral") ?? false).toBe(true);
+    expect(publicData.embeds?.[0]?.title).toBe("7 cm = 70 mm");
+    expect(publicData.flags?.has("Ephemeral") ?? false).toBe(false);
+    expect(ephemeralData.flags?.has("Ephemeral") ?? false).toBe(true);
   });
 });

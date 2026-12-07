@@ -1,44 +1,196 @@
-import { Array as Arr, HashMap, Option, Order } from "effect";
+import { Array as Arr, Data, HashMap, Option, Order, Schema } from "effect";
 
-export type UnitDimension =
-  | "distance"
-  | "speed"
-  | "area"
-  | "volume"
-  | "mass"
-  | "temperature"
-  | "energy";
+export const UnitDimension = Schema.Literals([
+  "distance",
+  "speed",
+  "area",
+  "volume",
+  "mass",
+  "temperature",
+  "energy",
+]);
 
-export type UnitSystem = "SI" | "Imperial" | "Astronomical" | "Scientific";
+export type UnitDimension = typeof UnitDimension.Type;
 
-export interface UnitDefinition {
-  readonly code: string;
+export const UnitSystem = Schema.Literals(["SI", "Imperial", "Astronomical", "Scientific"]);
+
+export type UnitSystem = typeof UnitSystem.Type;
+
+export const DistanceUnitCode = Schema.Literals([
+  "Qm",
+  "Rm",
+  "Ym",
+  "Zm",
+  "Em",
+  "Pm",
+  "Tm",
+  "Gm",
+  "Mm",
+  "km",
+  "hm",
+  "dam",
+  "m",
+  "dm",
+  "cm",
+  "mm",
+  "um",
+  "nm",
+  "pm",
+  "fm",
+  "am",
+  "zm",
+  "ym",
+  "rm",
+  "qm",
+  "in",
+  "ft",
+  "yd",
+  "rd",
+  "ch",
+  "fur",
+  "mi",
+  "nmi",
+  "lea",
+  "A",
+  "au",
+  "ly",
+  "pc",
+]);
+
+export const SpeedUnitCode = Schema.Literals(["m_s", "km_h", "mph", "ft_s", "kn", "mach", "c"]);
+
+export const AreaUnitCode = Schema.Literals([
+  "mm2",
+  "cm2",
+  "dm2",
+  "m2",
+  "a",
+  "ha",
+  "km2",
+  "in2",
+  "ft2",
+  "yd2",
+  "ac",
+  "mi2",
+]);
+
+export const VolumeUnitCode = Schema.Literals([
+  "mm3",
+  "cm3",
+  "mL",
+  "dm3",
+  "L",
+  "m3",
+  "fl_oz_us",
+  "fl_oz_uk",
+  "tsp",
+  "tbsp",
+  "cup",
+  "pt_us",
+  "qt_us",
+  "gal_us",
+  "gal_uk",
+]);
+
+export const MassUnitCode = Schema.Literals([
+  "ug",
+  "mg",
+  "g",
+  "kg",
+  "t",
+  "gr",
+  "oz",
+  "lb",
+  "st",
+  "ton_us",
+  "ton_uk",
+]);
+
+export const TemperatureUnitCode = Schema.Literals(["C", "F", "K", "R"]);
+
+export const EnergyUnitCode = Schema.Literals([
+  "J",
+  "kJ",
+  "MJ",
+  "GJ",
+  "cal",
+  "kcal",
+  "Wh",
+  "kWh",
+  "eV",
+  "BTU",
+  "ft_lbf",
+]);
+
+export const UnitCode = Schema.Union([
+  DistanceUnitCode,
+  SpeedUnitCode,
+  AreaUnitCode,
+  VolumeUnitCode,
+  MassUnitCode,
+  TemperatureUnitCode,
+  EnergyUnitCode,
+]);
+
+export type UnitCode = typeof UnitCode.Type;
+
+export type UnitCodeMap = {
+  readonly distance: typeof DistanceUnitCode.Type;
+  readonly speed: typeof SpeedUnitCode.Type;
+  readonly area: typeof AreaUnitCode.Type;
+  readonly volume: typeof VolumeUnitCode.Type;
+  readonly mass: typeof MassUnitCode.Type;
+  readonly temperature: typeof TemperatureUnitCode.Type;
+  readonly energy: typeof EnergyUnitCode.Type;
+};
+
+export type UnitConversion = Data.TaggedEnum<{
+  readonly Linear: { readonly factorToBase: number };
+  readonly Affine: {
+    readonly toBase: (value: number) => number;
+    readonly fromBase: (value: number) => number;
+  };
+}>;
+
+export const UnitConversion = Data.taggedEnum<UnitConversion>();
+
+export interface UnitDefinition<D extends UnitDimension = UnitDimension> {
+  readonly code: UnitCodeMap[D];
   readonly symbol: string;
   readonly name: string;
-  readonly dimension: UnitDimension;
+  readonly dimension: D;
   readonly system: UnitSystem;
   readonly aliases: ReadonlyArray<string>;
   readonly priority: number;
-  readonly toBase: (value: number) => number;
-  readonly fromBase: (value: number) => number;
+  readonly conversion: UnitConversion;
 }
 
-interface LinearUnitInput {
-  readonly code: string;
+export type AnyUnit = { [D in UnitDimension]: UnitDefinition<D> }[UnitDimension];
+
+export type SameDimensionPair = {
+  [D in UnitDimension]: {
+    readonly dimension: D;
+    readonly from: UnitDefinition<D>;
+    readonly to: UnitDefinition<D>;
+  };
+}[UnitDimension];
+
+interface LinearUnitInput<D extends UnitDimension> {
+  readonly code: UnitCodeMap[D];
   readonly symbol: string;
   readonly name: string;
-  readonly dimension: UnitDimension;
+  readonly dimension: D;
   readonly system: UnitSystem;
-  readonly factor: number;
+  readonly factorToBase: number;
   readonly aliases?: ReadonlyArray<string>;
   readonly priority?: number;
 }
 
-interface AffineUnitInput {
-  readonly code: string;
+interface AffineUnitInput<D extends UnitDimension> {
+  readonly code: UnitCodeMap[D];
   readonly symbol: string;
   readonly name: string;
-  readonly dimension: UnitDimension;
+  readonly dimension: D;
   readonly system: UnitSystem;
   readonly aliases?: ReadonlyArray<string>;
   readonly priority?: number;
@@ -46,7 +198,7 @@ interface AffineUnitInput {
   readonly fromBase: (value: number) => number;
 }
 
-const linear = (input: LinearUnitInput): UnitDefinition => ({
+const linear = <D extends UnitDimension>(input: LinearUnitInput<D>): UnitDefinition<D> => ({
   code: input.code,
   symbol: input.symbol,
   name: input.name,
@@ -54,11 +206,10 @@ const linear = (input: LinearUnitInput): UnitDefinition => ({
   system: input.system,
   aliases: input.aliases ?? [],
   priority: input.priority ?? 100,
-  toBase: (value) => value * input.factor,
-  fromBase: (value) => value / input.factor,
+  conversion: UnitConversion.Linear({ factorToBase: input.factorToBase }),
 });
 
-const affine = (input: AffineUnitInput): UnitDefinition => ({
+const affine = <D extends UnitDimension>(input: AffineUnitInput<D>): UnitDefinition<D> => ({
   code: input.code,
   symbol: input.symbol,
   name: input.name,
@@ -66,18 +217,20 @@ const affine = (input: AffineUnitInput): UnitDefinition => ({
   system: input.system,
   aliases: input.aliases ?? [],
   priority: input.priority ?? 100,
-  toBase: input.toBase,
-  fromBase: input.fromBase,
+  conversion: UnitConversion.Affine({
+    toBase: input.toBase,
+    fromBase: input.fromBase,
+  }),
 });
 
-const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
+const DISTANCE_UNITS: ReadonlyArray<UnitDefinition<"distance">> = [
   linear({
     code: "Qm",
     symbol: "Qm",
     name: "Quettameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e30,
+    factorToBase: 1e30,
     priority: 95,
   }),
   linear({
@@ -86,7 +239,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Ronnameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e27,
+    factorToBase: 1e27,
     priority: 94,
   }),
   linear({
@@ -95,7 +248,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Yottameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e24,
+    factorToBase: 1e24,
     priority: 93,
   }),
   linear({
@@ -104,7 +257,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Zettameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e21,
+    factorToBase: 1e21,
     priority: 92,
   }),
   linear({
@@ -113,7 +266,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Exameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e18,
+    factorToBase: 1e18,
     priority: 91,
   }),
   linear({
@@ -122,7 +275,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Petameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e15,
+    factorToBase: 1e15,
     priority: 90,
   }),
   linear({
@@ -131,7 +284,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Terameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e12,
+    factorToBase: 1e12,
     priority: 65,
   }),
   linear({
@@ -140,7 +293,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Gigameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e9,
+    factorToBase: 1e9,
     priority: 64,
   }),
   linear({
@@ -149,7 +302,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Megameter",
     dimension: "distance",
     system: "SI",
-    factor: 1e6,
+    factorToBase: 1e6,
     priority: 60,
   }),
   linear({
@@ -158,7 +311,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Kilometer",
     dimension: "distance",
     system: "SI",
-    factor: 1_000,
+    factorToBase: 1_000,
     aliases: ["kilometer", "kilometers", "kilometre", "kilometres"],
     priority: 1,
   }),
@@ -168,7 +321,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Hectometer",
     dimension: "distance",
     system: "SI",
-    factor: 100,
+    factorToBase: 100,
     priority: 55,
   }),
   linear({
@@ -177,7 +330,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Decameter",
     dimension: "distance",
     system: "SI",
-    factor: 10,
+    factorToBase: 10,
     priority: 54,
   }),
   linear({
@@ -186,7 +339,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Meter",
     dimension: "distance",
     system: "SI",
-    factor: 1,
+    factorToBase: 1,
     aliases: ["meter", "meters", "metre", "metres"],
     priority: 2,
   }),
@@ -196,7 +349,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Decimeter",
     dimension: "distance",
     system: "SI",
-    factor: 1e-1,
+    factorToBase: 1e-1,
     priority: 30,
   }),
   linear({
@@ -205,7 +358,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Centimeter",
     dimension: "distance",
     system: "SI",
-    factor: 1e-2,
+    factorToBase: 1e-2,
     aliases: ["centimeter", "centimeters", "centimetre", "centimetres"],
     priority: 5,
   }),
@@ -215,7 +368,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Millimeter",
     dimension: "distance",
     system: "SI",
-    factor: 1e-3,
+    factorToBase: 1e-3,
     aliases: ["millimeter", "millimeters", "millimetre", "millimetres"],
     priority: 8,
   }),
@@ -225,7 +378,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Micrometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-6,
+    factorToBase: 1e-6,
     aliases: ["micron", "microns", "micrometer", "micrometers", "µm"],
     priority: 25,
   }),
@@ -235,7 +388,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Nanometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-9,
+    factorToBase: 1e-9,
     aliases: ["nanometer", "nanometers"],
     priority: 24,
   }),
@@ -245,7 +398,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Picometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-12,
+    factorToBase: 1e-12,
     priority: 70,
   }),
   linear({
@@ -254,7 +407,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Femtometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-15,
+    factorToBase: 1e-15,
     aliases: ["fermi"],
     priority: 75,
   }),
@@ -264,7 +417,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Attometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-18,
+    factorToBase: 1e-18,
     priority: 85,
   }),
   linear({
@@ -273,7 +426,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Zeptometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-21,
+    factorToBase: 1e-21,
     priority: 86,
   }),
   linear({
@@ -282,7 +435,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Yoctometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-24,
+    factorToBase: 1e-24,
     priority: 87,
   }),
   linear({
@@ -291,7 +444,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Rontometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-27,
+    factorToBase: 1e-27,
     priority: 88,
   }),
   linear({
@@ -300,7 +453,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Quectometer",
     dimension: "distance",
     system: "SI",
-    factor: 1e-30,
+    factorToBase: 1e-30,
     priority: 89,
   }),
   linear({
@@ -309,7 +462,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Inch",
     dimension: "distance",
     system: "Imperial",
-    factor: 0.0254,
+    factorToBase: 0.0254,
     aliases: ["inch", "inches"],
     priority: 6,
   }),
@@ -319,7 +472,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Foot",
     dimension: "distance",
     system: "Imperial",
-    factor: 0.3048,
+    factorToBase: 0.3048,
     aliases: ["foot", "feet"],
     priority: 4,
   }),
@@ -329,7 +482,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Yard",
     dimension: "distance",
     system: "Imperial",
-    factor: 0.9144,
+    factorToBase: 0.9144,
     aliases: ["yard", "yards"],
     priority: 9,
   }),
@@ -339,7 +492,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Rod",
     dimension: "distance",
     system: "Imperial",
-    factor: 5.0292,
+    factorToBase: 5.0292,
     aliases: ["rod", "rods"],
     priority: 72,
   }),
@@ -349,7 +502,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Chain",
     dimension: "distance",
     system: "Imperial",
-    factor: 20.1168,
+    factorToBase: 20.1168,
     aliases: ["chain", "chains"],
     priority: 73,
   }),
@@ -359,7 +512,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Furlong",
     dimension: "distance",
     system: "Imperial",
-    factor: 201.168,
+    factorToBase: 201.168,
     aliases: ["furlong", "furlongs"],
     priority: 71,
   }),
@@ -369,7 +522,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Mile",
     dimension: "distance",
     system: "Imperial",
-    factor: 1_609.344,
+    factorToBase: 1_609.344,
     aliases: ["mile", "miles"],
     priority: 3,
   }),
@@ -379,7 +532,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Nautical Mile",
     dimension: "distance",
     system: "Imperial",
-    factor: 1_852,
+    factorToBase: 1_852,
     aliases: ["nmile", "nautical"],
     priority: 12,
   }),
@@ -389,7 +542,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "League",
     dimension: "distance",
     system: "Imperial",
-    factor: 4_828.032,
+    factorToBase: 4_828.032,
     aliases: ["league", "leagues"],
     priority: 74,
   }),
@@ -399,7 +552,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Angstrom",
     dimension: "distance",
     system: "Scientific",
-    factor: 1e-10,
+    factorToBase: 1e-10,
     aliases: ["angstrom", "angstroms", "armstrong", "å"],
     priority: 20,
   }),
@@ -409,7 +562,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Astronomical Unit",
     dimension: "distance",
     system: "Astronomical",
-    factor: 149_597_870_700,
+    factorToBase: 149_597_870_700,
     aliases: ["astronomical"],
     priority: 22,
   }),
@@ -419,7 +572,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Light-year",
     dimension: "distance",
     system: "Astronomical",
-    factor: 9_460_730_472_580_800,
+    factorToBase: 9_460_730_472_580_800,
     aliases: ["lightyear", "lightyears", "light-year", "light-years"],
     priority: 15,
   }),
@@ -429,20 +582,20 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Parsec",
     dimension: "distance",
     system: "Astronomical",
-    factor: 3.085_677_581_491_367e16,
+    factorToBase: 3.085_677_581_491_367e16,
     aliases: ["parsec", "parsecs"],
     priority: 23,
   }),
 ];
 
-const SPEED_UNITS: ReadonlyArray<UnitDefinition> = [
+const SPEED_UNITS: ReadonlyArray<UnitDefinition<"speed">> = [
   linear({
     code: "m_s",
     symbol: "m/s",
     name: "Meters per second",
     dimension: "speed",
     system: "SI",
-    factor: 1,
+    factorToBase: 1,
     aliases: ["mps", "m/s"],
     priority: 2,
   }),
@@ -452,7 +605,7 @@ const SPEED_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Kilometers per hour",
     dimension: "speed",
     system: "SI",
-    factor: 1_000 / 3_600,
+    factorToBase: 1_000 / 3_600,
     aliases: ["kph", "kmh", "km/h"],
     priority: 1,
   }),
@@ -462,7 +615,7 @@ const SPEED_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Miles per hour",
     dimension: "speed",
     system: "Imperial",
-    factor: 1_609.344 / 3_600,
+    factorToBase: 1_609.344 / 3_600,
     aliases: ["mi/h"],
     priority: 3,
   }),
@@ -472,7 +625,7 @@ const SPEED_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Feet per second",
     dimension: "speed",
     system: "Imperial",
-    factor: 0.3048,
+    factorToBase: 0.3048,
     aliases: ["fps", "ft/s"],
     priority: 6,
   }),
@@ -482,7 +635,7 @@ const SPEED_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Knot",
     dimension: "speed",
     system: "Imperial",
-    factor: 1_852 / 3_600,
+    factorToBase: 1_852 / 3_600,
     aliases: ["kt", "kts", "knot", "knots"],
     priority: 4,
   }),
@@ -492,7 +645,7 @@ const SPEED_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Mach (sea level)",
     dimension: "speed",
     system: "Scientific",
-    factor: 340.29,
+    factorToBase: 340.29,
     aliases: ["mach"],
     priority: 7,
   }),
@@ -502,20 +655,20 @@ const SPEED_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Speed of light",
     dimension: "speed",
     system: "Scientific",
-    factor: 299_792_458,
+    factorToBase: 299_792_458,
     aliases: ["lightspeed"],
     priority: 8,
   }),
 ];
 
-const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
+const AREA_UNITS: ReadonlyArray<UnitDefinition<"area">> = [
   linear({
     code: "mm2",
     symbol: "mm²",
     name: "Square millimeter",
     dimension: "area",
     system: "SI",
-    factor: 1e-6,
+    factorToBase: 1e-6,
     aliases: ["sqmm", "mm²"],
     priority: 12,
   }),
@@ -525,7 +678,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Square centimeter",
     dimension: "area",
     system: "SI",
-    factor: 1e-4,
+    factorToBase: 1e-4,
     aliases: ["sqcm", "cm²"],
     priority: 8,
   }),
@@ -535,7 +688,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Square decimeter",
     dimension: "area",
     system: "SI",
-    factor: 1e-2,
+    factorToBase: 1e-2,
     aliases: ["sqdm", "dm²"],
     priority: 15,
   }),
@@ -545,7 +698,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Square meter",
     dimension: "area",
     system: "SI",
-    factor: 1,
+    factorToBase: 1,
     aliases: ["sqm", "m²"],
     priority: 1,
   }),
@@ -555,7 +708,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Are",
     dimension: "area",
     system: "SI",
-    factor: 100,
+    factorToBase: 100,
     aliases: ["are", "ares"],
     priority: 14,
   }),
@@ -565,7 +718,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Hectare",
     dimension: "area",
     system: "SI",
-    factor: 10_000,
+    factorToBase: 10_000,
     aliases: ["hectare", "hectares"],
     priority: 4,
   }),
@@ -575,7 +728,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Square kilometer",
     dimension: "area",
     system: "SI",
-    factor: 1e6,
+    factorToBase: 1e6,
     aliases: ["sqkm", "km²"],
     priority: 5,
   }),
@@ -585,7 +738,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Square inch",
     dimension: "area",
     system: "Imperial",
-    factor: 0.000_645_16,
+    factorToBase: 0.000_645_16,
     aliases: ["sqin", "in²"],
     priority: 9,
   }),
@@ -595,7 +748,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Square foot",
     dimension: "area",
     system: "Imperial",
-    factor: 0.092_903_04,
+    factorToBase: 0.092_903_04,
     aliases: ["sqft", "ft²"],
     priority: 2,
   }),
@@ -605,7 +758,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Square yard",
     dimension: "area",
     system: "Imperial",
-    factor: 0.836_127_36,
+    factorToBase: 0.836_127_36,
     aliases: ["sqyd", "yd²"],
     priority: 6,
   }),
@@ -615,7 +768,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Acre",
     dimension: "area",
     system: "Imperial",
-    factor: 4_046.856_422_4,
+    factorToBase: 4_046.856_422_4,
     aliases: ["acre", "acres"],
     priority: 3,
   }),
@@ -625,20 +778,20 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Square mile",
     dimension: "area",
     system: "Imperial",
-    factor: 2_589_988.110_336,
+    factorToBase: 2_589_988.110_336,
     aliases: ["sqmi", "mi²"],
     priority: 7,
   }),
 ];
 
-const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
+const VOLUME_UNITS: ReadonlyArray<UnitDefinition<"volume">> = [
   linear({
     code: "mm3",
     symbol: "mm³",
     name: "Cubic millimeter",
     dimension: "volume",
     system: "SI",
-    factor: 1e-9,
+    factorToBase: 1e-9,
     aliases: ["mm³"],
     priority: 15,
   }),
@@ -648,7 +801,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Cubic centimeter",
     dimension: "volume",
     system: "SI",
-    factor: 1e-6,
+    factorToBase: 1e-6,
     aliases: ["cc", "cm³"],
     priority: 8,
   }),
@@ -658,7 +811,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Milliliter",
     dimension: "volume",
     system: "SI",
-    factor: 1e-6,
+    factorToBase: 1e-6,
     aliases: ["ml", "milliliter", "millilitre"],
     priority: 2,
   }),
@@ -668,7 +821,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Cubic decimeter",
     dimension: "volume",
     system: "SI",
-    factor: 1e-3,
+    factorToBase: 1e-3,
     aliases: ["dm³"],
     priority: 7,
   }),
@@ -678,7 +831,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Liter",
     dimension: "volume",
     system: "SI",
-    factor: 1e-3,
+    factorToBase: 1e-3,
     aliases: ["l", "liter", "liters", "litre", "litres"],
     priority: 1,
   }),
@@ -688,7 +841,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Cubic meter",
     dimension: "volume",
     system: "SI",
-    factor: 1,
+    factorToBase: 1,
     aliases: ["m³", "cbm"],
     priority: 4,
   }),
@@ -698,7 +851,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "US Fluid Ounce",
     dimension: "volume",
     system: "Imperial",
-    factor: 2.957_352_956_25e-5,
+    factorToBase: 2.957_352_956_25e-5,
     aliases: ["floz", "oz_fl", "usfloz"],
     priority: 3,
   }),
@@ -708,7 +861,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Imperial Fluid Ounce",
     dimension: "volume",
     system: "Imperial",
-    factor: 2.841_306_25e-5,
+    factorToBase: 2.841_306_25e-5,
     aliases: ["ukfloz", "impfloz"],
     priority: 11,
   }),
@@ -718,7 +871,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "US Teaspoon",
     dimension: "volume",
     system: "Imperial",
-    factor: 4.928_921_593_75e-6,
+    factorToBase: 4.928_921_593_75e-6,
     aliases: ["teaspoon", "teaspoons"],
     priority: 13,
   }),
@@ -728,7 +881,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "US Tablespoon",
     dimension: "volume",
     system: "Imperial",
-    factor: 1.478_676_478_125e-5,
+    factorToBase: 1.478_676_478_125e-5,
     aliases: ["tablespoon", "tablespoons"],
     priority: 12,
   }),
@@ -738,7 +891,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "US Cup",
     dimension: "volume",
     system: "Imperial",
-    factor: 2.365_882_365e-4,
+    factorToBase: 2.365_882_365e-4,
     aliases: ["cups"],
     priority: 6,
   }),
@@ -748,7 +901,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "US Pint",
     dimension: "volume",
     system: "Imperial",
-    factor: 4.731_764_73e-4,
+    factorToBase: 4.731_764_73e-4,
     aliases: ["pint", "pints"],
     priority: 9,
   }),
@@ -758,7 +911,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "US Quart",
     dimension: "volume",
     system: "Imperial",
-    factor: 9.463_529_46e-4,
+    factorToBase: 9.463_529_46e-4,
     aliases: ["quart", "quarts"],
     priority: 10,
   }),
@@ -768,7 +921,7 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "US Gallon",
     dimension: "volume",
     system: "Imperial",
-    factor: 3.785_411_784e-3,
+    factorToBase: 3.785_411_784e-3,
     aliases: ["gallon", "gallons", "gal"],
     priority: 5,
   }),
@@ -778,20 +931,20 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Imperial Gallon",
     dimension: "volume",
     system: "Imperial",
-    factor: 4.546_09e-3,
+    factorToBase: 4.546_09e-3,
     aliases: ["ukgal", "impgal"],
     priority: 14,
   }),
 ];
 
-const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
+const MASS_UNITS: ReadonlyArray<UnitDefinition<"mass">> = [
   linear({
     code: "ug",
     symbol: "µg",
     name: "Microgram",
     dimension: "mass",
     system: "SI",
-    factor: 1e-9,
+    factorToBase: 1e-9,
     aliases: ["mcg", "µg", "microgram"],
     priority: 10,
   }),
@@ -801,7 +954,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Milligram",
     dimension: "mass",
     system: "SI",
-    factor: 1e-6,
+    factorToBase: 1e-6,
     aliases: ["milligram", "milligrams"],
     priority: 6,
   }),
@@ -811,7 +964,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Gram",
     dimension: "mass",
     system: "SI",
-    factor: 1e-3,
+    factorToBase: 1e-3,
     aliases: ["gram", "grams"],
     priority: 3,
   }),
@@ -821,7 +974,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Kilogram",
     dimension: "mass",
     system: "SI",
-    factor: 1,
+    factorToBase: 1,
     aliases: ["kilogram", "kilograms", "kilo", "kilos"],
     priority: 1,
   }),
@@ -831,7 +984,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Metric Tonne",
     dimension: "mass",
     system: "SI",
-    factor: 1_000,
+    factorToBase: 1_000,
     aliases: ["tonne", "tonnes", "mt"],
     priority: 7,
   }),
@@ -841,7 +994,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Grain",
     dimension: "mass",
     system: "Imperial",
-    factor: 6.479_891e-5,
+    factorToBase: 6.479_891e-5,
     aliases: ["grain", "grains"],
     priority: 12,
   }),
@@ -851,7 +1004,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Ounce (weight)",
     dimension: "mass",
     system: "Imperial",
-    factor: 0.028_349_523_125,
+    factorToBase: 0.028_349_523_125,
     aliases: ["ounce", "ounces"],
     priority: 4,
   }),
@@ -861,7 +1014,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Pound",
     dimension: "mass",
     system: "Imperial",
-    factor: 0.453_592_37,
+    factorToBase: 0.453_592_37,
     aliases: ["lbs", "pound", "pounds"],
     priority: 2,
   }),
@@ -871,7 +1024,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Stone",
     dimension: "mass",
     system: "Imperial",
-    factor: 6.350_293_18,
+    factorToBase: 6.350_293_18,
     aliases: ["stone", "stones"],
     priority: 8,
   }),
@@ -881,7 +1034,7 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Short Ton (US)",
     dimension: "mass",
     system: "Imperial",
-    factor: 907.184_74,
+    factorToBase: 907.184_74,
     aliases: ["shortton", "uston"],
     priority: 9,
   }),
@@ -891,13 +1044,13 @@ const MASS_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Long Ton (UK)",
     dimension: "mass",
     system: "Imperial",
-    factor: 1_016.046_908_8,
+    factorToBase: 1_016.046_908_8,
     aliases: ["longton", "ukton"],
     priority: 11,
   }),
 ];
 
-const TEMPERATURE_UNITS: ReadonlyArray<UnitDefinition> = [
+const TEMPERATURE_UNITS: ReadonlyArray<UnitDefinition<"temperature">> = [
   affine({
     code: "C",
     symbol: "°C",
@@ -944,14 +1097,14 @@ const TEMPERATURE_UNITS: ReadonlyArray<UnitDefinition> = [
   }),
 ];
 
-const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
+const ENERGY_UNITS: ReadonlyArray<UnitDefinition<"energy">> = [
   linear({
     code: "J",
     symbol: "J",
     name: "Joule",
     dimension: "energy",
     system: "SI",
-    factor: 1,
+    factorToBase: 1,
     aliases: ["joule", "joules"],
     priority: 1,
   }),
@@ -961,7 +1114,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Kilojoule",
     dimension: "energy",
     system: "SI",
-    factor: 1_000,
+    factorToBase: 1_000,
     aliases: ["kilojoule", "kilojoules"],
     priority: 2,
   }),
@@ -971,7 +1124,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Megajoule",
     dimension: "energy",
     system: "SI",
-    factor: 1e6,
+    factorToBase: 1e6,
     aliases: ["megajoule"],
     priority: 7,
   }),
@@ -981,7 +1134,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Gigajoule",
     dimension: "energy",
     system: "SI",
-    factor: 1e9,
+    factorToBase: 1e9,
     aliases: ["gigajoule"],
     priority: 10,
   }),
@@ -991,7 +1144,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "calorie (small / thermochemical)",
     dimension: "energy",
     system: "Scientific",
-    factor: 4.184,
+    factorToBase: 4.184,
     aliases: ["calorie", "calories"],
     priority: 4,
   }),
@@ -1001,7 +1154,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Calorie (food / kilocalorie)",
     dimension: "energy",
     system: "Scientific",
-    factor: 4_184,
+    factorToBase: 4_184,
     aliases: ["Cal", "Calorie", "Calories", "kilocalorie", "foodcal"],
     priority: 3,
   }),
@@ -1011,7 +1164,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Watt-hour",
     dimension: "energy",
     system: "SI",
-    factor: 3_600,
+    factorToBase: 3_600,
     aliases: ["watthour"],
     priority: 6,
   }),
@@ -1021,7 +1174,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Kilowatt-hour",
     dimension: "energy",
     system: "SI",
-    factor: 3_600_000,
+    factorToBase: 3_600_000,
     aliases: ["kilowatthour"],
     priority: 5,
   }),
@@ -1031,7 +1184,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Electronvolt",
     dimension: "energy",
     system: "Scientific",
-    factor: 1.602_176_634e-19,
+    factorToBase: 1.602_176_634e-19,
     aliases: ["electronvolt", "electronvolts"],
     priority: 9,
   }),
@@ -1041,7 +1194,7 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "British Thermal Unit",
     dimension: "energy",
     system: "Imperial",
-    factor: 1_055.055_852_62,
+    factorToBase: 1_055.055_852_62,
     aliases: ["btu"],
     priority: 8,
   }),
@@ -1051,13 +1204,13 @@ const ENERGY_UNITS: ReadonlyArray<UnitDefinition> = [
     name: "Foot-pound force",
     dimension: "energy",
     system: "Imperial",
-    factor: 1.355_817_948_331_4,
+    factorToBase: 1.355_817_948_331_4,
     aliases: ["ftlbf", "footpound"],
     priority: 11,
   }),
 ];
 
-const ALL_UNITS: ReadonlyArray<UnitDefinition> = [
+const ALL_UNITS: ReadonlyArray<AnyUnit> = [
   ...DISTANCE_UNITS,
   ...SPEED_UNITS,
   ...AREA_UNITS,
@@ -1067,27 +1220,25 @@ const ALL_UNITS: ReadonlyArray<UnitDefinition> = [
   ...ENERGY_UNITS,
 ];
 
-const BY_EXACT_CODE = HashMap.fromIterable(Arr.map(ALL_UNITS, (u) => [u.code, u] as const));
-
-const BY_LOWER_TOKEN = HashMap.fromIterable(
-  Arr.flatMap(ALL_UNITS, (u) => {
-    const tokens: Array<readonly [string, UnitDefinition]> = [
-      [u.code.toLowerCase(), u],
-      [u.symbol.toLowerCase(), u],
-      [u.name.toLowerCase(), u],
-      ...Arr.map(u.aliases, (alias) => [alias.toLowerCase(), u] as const),
-    ];
-
-    return tokens;
-  }),
-);
-
-const byPriority: Order.Order<UnitDefinition> = Order.mapInput(
+const byPriority: Order.Order<AnyUnit> = Order.mapInput(
   Order.Number,
-  (unit: UnitDefinition) => unit.priority,
+  (unit: AnyUnit) => unit.priority,
 );
 
-const BY_DIMENSION: Readonly<Record<UnitDimension, ReadonlyArray<UnitDefinition>>> = {
+const BY_EXACT_CODE = HashMap.fromIterable<string, AnyUnit>(
+  Arr.map(ALL_UNITS, (u) => [u.code, u] as const),
+);
+
+const BY_LOWER_TOKEN = HashMap.fromIterable<string, AnyUnit>(
+  Arr.flatMap(ALL_UNITS, (u) => [
+    [u.code.toLowerCase(), u] as const,
+    [u.symbol.toLowerCase(), u] as const,
+    [u.name.toLowerCase(), u] as const,
+    ...Arr.map(u.aliases, (alias) => [alias.toLowerCase(), u] as const),
+  ]),
+);
+
+const BY_DIMENSION = {
   distance: Arr.sort(DISTANCE_UNITS, byPriority),
   speed: Arr.sort(SPEED_UNITS, byPriority),
   area: Arr.sort(AREA_UNITS, byPriority),
@@ -1095,9 +1246,9 @@ const BY_DIMENSION: Readonly<Record<UnitDimension, ReadonlyArray<UnitDefinition>
   mass: Arr.sort(MASS_UNITS, byPriority),
   temperature: Arr.sort(TEMPERATURE_UNITS, byPriority),
   energy: Arr.sort(ENERGY_UNITS, byPriority),
-};
+} satisfies { readonly [D in UnitDimension]: ReadonlyArray<UnitDefinition<D>> };
 
-const lookup = (token: string): Option.Option<UnitDefinition> => {
+const lookup = (token: string): Option.Option<AnyUnit> => {
   const trimmed = token.trim();
 
   if (trimmed.length === 0) {
@@ -1109,11 +1260,52 @@ const lookup = (token: string): Option.Option<UnitDefinition> => {
   );
 };
 
-const byDimension = (dimension: UnitDimension): ReadonlyArray<UnitDefinition> =>
-  BY_DIMENSION[dimension];
+const compatibleTargets = (from: AnyUnit): ReadonlyArray<AnyUnit> =>
+  Arr.filter(
+    ALL_UNITS,
+    (candidate) => candidate.dimension === from.dimension && candidate.code !== from.code,
+  );
+
+const matchDimension = <D extends UnitDimension>(
+  dimension: D,
+  pool: ReadonlyArray<UnitDefinition<D>>,
+  from: AnyUnit,
+  to: AnyUnit,
+): Option.Option<{
+  readonly dimension: D;
+  readonly from: UnitDefinition<D>;
+  readonly to: UnitDefinition<D>;
+}> => {
+  if (from.dimension !== dimension || to.dimension !== dimension) {
+    return Option.none();
+  }
+
+  const fromTyped = Arr.findFirst(pool, (u) => u.code === from.code);
+  const toTyped = Arr.findFirst(pool, (u) => u.code === to.code);
+
+  return Option.all([fromTyped, toTyped]).pipe(
+    Option.map(([resolvedFrom, resolvedTo]) => ({
+      dimension,
+      from: resolvedFrom,
+      to: resolvedTo,
+    })),
+  );
+};
+
+const sameDimension = (from: AnyUnit, to: AnyUnit): Option.Option<SameDimensionPair> =>
+  matchDimension("distance", BY_DIMENSION.distance, from, to).pipe(
+    Option.orElse(() => matchDimension("speed", BY_DIMENSION.speed, from, to)),
+    Option.orElse(() => matchDimension("area", BY_DIMENSION.area, from, to)),
+    Option.orElse(() => matchDimension("volume", BY_DIMENSION.volume, from, to)),
+    Option.orElse(() => matchDimension("mass", BY_DIMENSION.mass, from, to)),
+    Option.orElse(() => matchDimension("temperature", BY_DIMENSION.temperature, from, to)),
+    Option.orElse(() => matchDimension("energy", BY_DIMENSION.energy, from, to)),
+  );
 
 export const Units = {
   all: ALL_UNITS,
+  byDimension: BY_DIMENSION,
   lookup,
-  byDimension,
+  compatibleTargets,
+  sameDimension,
 } as const;

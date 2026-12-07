@@ -21,8 +21,10 @@ import type {
 import type { CreateApplicationCommandBody } from "effecord/rest";
 import { FeatureResponse } from "@/registry";
 import type { CommandScope, FeatureDispatchContext, FeatureModule } from "@/registry";
+import { ConvertAutocomplete } from "./autocomplete";
 import { ConvertConstants } from "./constants";
 import { ConversionOutcome, ConvertEngine } from "./engine";
+import { NumberFormatter } from "./format";
 
 const CONVERT_COMMAND_SCOPE: CommandScope = {
   integrationTypes: [
@@ -88,7 +90,7 @@ const dispatchAutocomplete = (
     Option.getOrElse(() => ""),
   );
 
-  const choices = ConvertEngine.suggest(query);
+  const choices = ConvertAutocomplete.suggest(query);
 
   return Effect.succeed(
     FeatureResponse.Json({
@@ -139,10 +141,17 @@ const dispatchSlashCommand = (
           "Incompatible Units",
           `Cannot convert **${from.name}** (${from.dimension}) to **${to.name}** (${to.dimension}).`,
         ),
-      Success: ({ input, output, from, to }) => {
+      Success: ({ input, output, from, to, linearFactor }) => {
+        const equation = NumberFormatter.formatEquation(input, output, from, to);
+
+        const factorLine = Option.match(linearFactor, {
+          onNone: () => "",
+          onSome: (factor) => `\n1 ${from.symbol} = ${NumberFormatter.format(factor)} ${to.symbol}`,
+        });
+
         const embed = EmbedBuilder.make({
-          title: `${ConvertEngine.formatNumber(input)} ${from.symbol} → ${ConvertEngine.formatNumber(output)} ${to.symbol}`,
-          description: `**${from.name}** (${from.system}) → **${to.name}** (${to.system})`,
+          title: equation,
+          description: `**${from.name}** (${from.system}) → **${to.name}** (${to.system})${factorLine}`,
           color: ConvertConstants.EMBED_COLOR_SUCCESS,
         });
 
