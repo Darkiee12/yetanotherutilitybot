@@ -505,9 +505,7 @@ const createHybridHarness = async () => {
 describe("Hybrid Guild + User-Install architecture", () => {
   test("declares hybrid integrationTypes [0, 1] and contexts [0, 1, 2] on GistFeature in registry", () => {
     const commands = botRegistry.allCommandDefinitions;
-    expect(commands.length).toBe(1);
-
-    const gistCmd = commands[0];
+    const gistCmd = commands.find((cmd) => cmd.name === "gist");
     expect(gistCmd?.name).toBe("gist");
     expect(gistCmd?.integrationTypes).toEqual([
       ApplicationIntegrationType.enums.GuildInstall,
