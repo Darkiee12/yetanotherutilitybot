@@ -1,6 +1,7 @@
 import { Data, Option } from "effect";
 import { PairParser, PairQuery } from "./parser";
-import { type AnyUnit, type SameDimensionPair, UnitConversion, Units } from "./units";
+import { UnitConversion, Units } from "./units";
+import type { AnyUnit, SameDimensionPair } from "./units";
 
 export type ConversionOutcome = Data.TaggedEnum<{
   readonly Success: {
@@ -20,6 +21,11 @@ export type ConversionOutcome = Data.TaggedEnum<{
     readonly from: AnyUnit;
     readonly to: AnyUnit;
   };
+  readonly InvalidValue: {
+    readonly input: number;
+    readonly from: AnyUnit;
+    readonly to: AnyUnit;
+  };
 }>;
 
 export const ConversionOutcome = Data.taggedEnum<ConversionOutcome>();
@@ -28,12 +34,14 @@ const toBaseValue = (unit: AnyUnit, value: number): number =>
   UnitConversion.$match(unit.conversion, {
     Linear: ({ factorToBase }) => value * factorToBase,
     Affine: ({ toBase }) => toBase(value),
+    Reciprocal: ({ numerator }) => numerator / value,
   });
 
 const fromBaseValue = (unit: AnyUnit, baseValue: number): number =>
   UnitConversion.$match(unit.conversion, {
     Linear: ({ factorToBase }) => baseValue / factorToBase,
     Affine: ({ fromBase }) => fromBase(baseValue),
+    Reciprocal: ({ numerator }) => numerator / baseValue,
   });
 
 const computeLinearFactor = (from: AnyUnit, to: AnyUnit): Option.Option<number> =>
@@ -42,13 +50,29 @@ const computeLinearFactor = (from: AnyUnit, to: AnyUnit): Option.Option<number> 
     Linear: ({ factorToBase: fromFactor }) =>
       UnitConversion.$match(to.conversion, {
         Affine: () => Option.none(),
+        Reciprocal: () => Option.none(),
         Linear: ({ factorToBase: toFactor }) => Option.some(fromFactor / toFactor),
+      }),
+    Reciprocal: ({ numerator: fromNumerator }) =>
+      UnitConversion.$match(to.conversion, {
+        Affine: () => Option.none(),
+        Linear: () => Option.none(),
+        Reciprocal: ({ numerator: toNumerator }) => Option.some(toNumerator / fromNumerator),
       }),
   });
 
 const convertPair = (value: number, pair: SameDimensionPair): ConversionOutcome => {
   const baseValue = toBaseValue(pair.from, value);
   const output = fromBaseValue(pair.to, baseValue);
+
+  if (!Number.isFinite(baseValue) || !Number.isFinite(output)) {
+    return ConversionOutcome.InvalidValue({
+      input: value,
+      from: pair.from,
+      to: pair.to,
+    });
+  }
+
   const linearFactor = computeLinearFactor(pair.from, pair.to);
 
   return ConversionOutcome.Success({

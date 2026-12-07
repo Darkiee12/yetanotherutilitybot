@@ -1,229 +1,7 @@
-import { Array as Arr, Data, HashMap, Option, Order, Schema } from "effect";
+import { linear, UnitConversion } from "./schema";
+import type { UnitDefinition } from "./schema";
 
-export const UnitDimension = Schema.Literals([
-  "distance",
-  "speed",
-  "area",
-  "volume",
-  "mass",
-  "temperature",
-  "energy",
-]);
-
-export type UnitDimension = typeof UnitDimension.Type;
-
-export const UnitSystem = Schema.Literals(["SI", "Imperial", "Astronomical", "Scientific"]);
-
-export type UnitSystem = typeof UnitSystem.Type;
-
-export const DistanceUnitCode = Schema.Literals([
-  "Qm",
-  "Rm",
-  "Ym",
-  "Zm",
-  "Em",
-  "Pm",
-  "Tm",
-  "Gm",
-  "Mm",
-  "km",
-  "hm",
-  "dam",
-  "m",
-  "dm",
-  "cm",
-  "mm",
-  "um",
-  "nm",
-  "pm",
-  "fm",
-  "am",
-  "zm",
-  "ym",
-  "rm",
-  "qm",
-  "in",
-  "ft",
-  "yd",
-  "rd",
-  "ch",
-  "fur",
-  "mi",
-  "nmi",
-  "lea",
-  "A",
-  "au",
-  "ly",
-  "pc",
-]);
-
-export const SpeedUnitCode = Schema.Literals(["m_s", "km_h", "mph", "ft_s", "kn", "mach", "c"]);
-
-export const AreaUnitCode = Schema.Literals([
-  "mm2",
-  "cm2",
-  "dm2",
-  "m2",
-  "a",
-  "ha",
-  "km2",
-  "in2",
-  "ft2",
-  "yd2",
-  "ac",
-  "mi2",
-]);
-
-export const VolumeUnitCode = Schema.Literals([
-  "mm3",
-  "cm3",
-  "mL",
-  "dm3",
-  "L",
-  "m3",
-  "fl_oz_us",
-  "fl_oz_uk",
-  "tsp",
-  "tbsp",
-  "cup",
-  "pt_us",
-  "qt_us",
-  "gal_us",
-  "gal_uk",
-]);
-
-export const MassUnitCode = Schema.Literals([
-  "ug",
-  "mg",
-  "g",
-  "kg",
-  "t",
-  "gr",
-  "oz",
-  "lb",
-  "st",
-  "ton_us",
-  "ton_uk",
-]);
-
-export const TemperatureUnitCode = Schema.Literals(["C", "F", "K", "R"]);
-
-export const EnergyUnitCode = Schema.Literals([
-  "J",
-  "kJ",
-  "MJ",
-  "GJ",
-  "cal",
-  "kcal",
-  "Wh",
-  "kWh",
-  "eV",
-  "BTU",
-  "ft_lbf",
-]);
-
-export const UnitCode = Schema.Union([
-  DistanceUnitCode,
-  SpeedUnitCode,
-  AreaUnitCode,
-  VolumeUnitCode,
-  MassUnitCode,
-  TemperatureUnitCode,
-  EnergyUnitCode,
-]);
-
-export type UnitCode = typeof UnitCode.Type;
-
-export type UnitCodeMap = {
-  readonly distance: typeof DistanceUnitCode.Type;
-  readonly speed: typeof SpeedUnitCode.Type;
-  readonly area: typeof AreaUnitCode.Type;
-  readonly volume: typeof VolumeUnitCode.Type;
-  readonly mass: typeof MassUnitCode.Type;
-  readonly temperature: typeof TemperatureUnitCode.Type;
-  readonly energy: typeof EnergyUnitCode.Type;
-};
-
-export type UnitConversion = Data.TaggedEnum<{
-  readonly Linear: { readonly factorToBase: number };
-  readonly Affine: {
-    readonly toBase: (value: number) => number;
-    readonly fromBase: (value: number) => number;
-  };
-}>;
-
-export const UnitConversion = Data.taggedEnum<UnitConversion>();
-
-export interface UnitDefinition<D extends UnitDimension = UnitDimension> {
-  readonly code: UnitCodeMap[D];
-  readonly symbol: string;
-  readonly name: string;
-  readonly dimension: D;
-  readonly system: UnitSystem;
-  readonly aliases: ReadonlyArray<string>;
-  readonly priority: number;
-  readonly conversion: UnitConversion;
-}
-
-export type AnyUnit = { [D in UnitDimension]: UnitDefinition<D> }[UnitDimension];
-
-export type SameDimensionPair = {
-  [D in UnitDimension]: {
-    readonly dimension: D;
-    readonly from: UnitDefinition<D>;
-    readonly to: UnitDefinition<D>;
-  };
-}[UnitDimension];
-
-interface LinearUnitInput<D extends UnitDimension> {
-  readonly code: UnitCodeMap[D];
-  readonly symbol: string;
-  readonly name: string;
-  readonly dimension: D;
-  readonly system: UnitSystem;
-  readonly factorToBase: number;
-  readonly aliases?: ReadonlyArray<string>;
-  readonly priority?: number;
-}
-
-interface AffineUnitInput<D extends UnitDimension> {
-  readonly code: UnitCodeMap[D];
-  readonly symbol: string;
-  readonly name: string;
-  readonly dimension: D;
-  readonly system: UnitSystem;
-  readonly aliases?: ReadonlyArray<string>;
-  readonly priority?: number;
-  readonly toBase: (value: number) => number;
-  readonly fromBase: (value: number) => number;
-}
-
-const linear = <D extends UnitDimension>(input: LinearUnitInput<D>): UnitDefinition<D> => ({
-  code: input.code,
-  symbol: input.symbol,
-  name: input.name,
-  dimension: input.dimension,
-  system: input.system,
-  aliases: input.aliases ?? [],
-  priority: input.priority ?? 100,
-  conversion: UnitConversion.Linear({ factorToBase: input.factorToBase }),
-});
-
-const affine = <D extends UnitDimension>(input: AffineUnitInput<D>): UnitDefinition<D> => ({
-  code: input.code,
-  symbol: input.symbol,
-  name: input.name,
-  dimension: input.dimension,
-  system: input.system,
-  aliases: input.aliases ?? [],
-  priority: input.priority ?? 100,
-  conversion: UnitConversion.Affine({
-    toBase: input.toBase,
-    fromBase: input.fromBase,
-  }),
-});
-
-const DISTANCE_UNITS: ReadonlyArray<UnitDefinition<"distance">> = [
+export const DISTANCE_UNITS: ReadonlyArray<UnitDefinition<"distance">> = [
   linear({
     code: "Qm",
     symbol: "Qm",
@@ -588,7 +366,7 @@ const DISTANCE_UNITS: ReadonlyArray<UnitDefinition<"distance">> = [
   }),
 ];
 
-const SPEED_UNITS: ReadonlyArray<UnitDefinition<"speed">> = [
+export const SPEED_UNITS: ReadonlyArray<UnitDefinition<"speed">> = [
   linear({
     code: "m_s",
     symbol: "m/s",
@@ -661,7 +439,7 @@ const SPEED_UNITS: ReadonlyArray<UnitDefinition<"speed">> = [
   }),
 ];
 
-const AREA_UNITS: ReadonlyArray<UnitDefinition<"area">> = [
+export const AREA_UNITS: ReadonlyArray<UnitDefinition<"area">> = [
   linear({
     code: "mm2",
     symbol: "mm²",
@@ -784,7 +562,7 @@ const AREA_UNITS: ReadonlyArray<UnitDefinition<"area">> = [
   }),
 ];
 
-const VOLUME_UNITS: ReadonlyArray<UnitDefinition<"volume">> = [
+export const VOLUME_UNITS: ReadonlyArray<UnitDefinition<"volume">> = [
   linear({
     code: "mm3",
     symbol: "mm³",
@@ -937,375 +715,192 @@ const VOLUME_UNITS: ReadonlyArray<UnitDefinition<"volume">> = [
   }),
 ];
 
-const MASS_UNITS: ReadonlyArray<UnitDefinition<"mass">> = [
-  linear({
-    code: "ug",
-    symbol: "µg",
-    name: "Microgram",
-    dimension: "mass",
-    system: "SI",
-    factorToBase: 1e-9,
-    aliases: ["mcg", "µg", "microgram"],
-    priority: 10,
-  }),
-  linear({
-    code: "mg",
-    symbol: "mg",
-    name: "Milligram",
-    dimension: "mass",
-    system: "SI",
-    factorToBase: 1e-6,
-    aliases: ["milligram", "milligrams"],
-    priority: 6,
-  }),
-  linear({
-    code: "g",
-    symbol: "g",
-    name: "Gram",
-    dimension: "mass",
-    system: "SI",
-    factorToBase: 1e-3,
-    aliases: ["gram", "grams"],
-    priority: 3,
-  }),
-  linear({
-    code: "kg",
-    symbol: "kg",
-    name: "Kilogram",
-    dimension: "mass",
-    system: "SI",
-    factorToBase: 1,
-    aliases: ["kilogram", "kilograms", "kilo", "kilos"],
-    priority: 1,
-  }),
-  linear({
-    code: "t",
-    symbol: "t",
-    name: "Metric Tonne",
-    dimension: "mass",
-    system: "SI",
-    factorToBase: 1_000,
-    aliases: ["tonne", "tonnes", "mt"],
-    priority: 7,
-  }),
-  linear({
-    code: "gr",
-    symbol: "gr",
-    name: "Grain",
-    dimension: "mass",
-    system: "Imperial",
-    factorToBase: 6.479_891e-5,
-    aliases: ["grain", "grains"],
-    priority: 12,
-  }),
-  linear({
-    code: "oz",
-    symbol: "oz",
-    name: "Ounce (weight)",
-    dimension: "mass",
-    system: "Imperial",
-    factorToBase: 0.028_349_523_125,
-    aliases: ["ounce", "ounces"],
-    priority: 4,
-  }),
-  linear({
-    code: "lb",
-    symbol: "lb",
-    name: "Pound",
-    dimension: "mass",
-    system: "Imperial",
-    factorToBase: 0.453_592_37,
-    aliases: ["lbs", "pound", "pounds"],
-    priority: 2,
-  }),
-  linear({
-    code: "st",
-    symbol: "st",
-    name: "Stone",
-    dimension: "mass",
-    system: "Imperial",
-    factorToBase: 6.350_293_18,
-    aliases: ["stone", "stones"],
-    priority: 8,
-  }),
-  linear({
-    code: "ton_us",
-    symbol: "ton (US)",
-    name: "Short Ton (US)",
-    dimension: "mass",
-    system: "Imperial",
-    factorToBase: 907.184_74,
-    aliases: ["shortton", "uston"],
-    priority: 9,
-  }),
-  linear({
-    code: "ton_uk",
-    symbol: "ton (UK)",
-    name: "Long Ton (UK)",
-    dimension: "mass",
-    system: "Imperial",
-    factorToBase: 1_016.046_908_8,
-    aliases: ["longton", "ukton"],
-    priority: 11,
-  }),
-];
+const DEG_TO_RAD = Math.PI / 180;
+const GRAD_TO_RAD = Math.PI / 200;
+const TURN_TO_RAD = 2 * Math.PI;
 
-const TEMPERATURE_UNITS: ReadonlyArray<UnitDefinition<"temperature">> = [
-  affine({
-    code: "C",
-    symbol: "°C",
-    name: "Celsius",
-    dimension: "temperature",
-    system: "SI",
-    aliases: ["c", "celsius", "centigrade", "°c"],
-    priority: 1,
-    toBase: (v) => v + 273.15,
-    fromBase: (k) => k - 273.15,
-  }),
-  affine({
-    code: "F",
-    symbol: "°F",
-    name: "Fahrenheit",
-    dimension: "temperature",
-    system: "Imperial",
-    aliases: ["f", "fahrenheit", "°f"],
-    priority: 2,
-    toBase: (v) => ((v - 32) * 5) / 9 + 273.15,
-    fromBase: (k) => ((k - 273.15) * 9) / 5 + 32,
-  }),
-  affine({
-    code: "K",
-    symbol: "K",
-    name: "Kelvin",
-    dimension: "temperature",
-    system: "SI",
-    aliases: ["k", "kelvin"],
-    priority: 3,
-    toBase: (v) => v,
-    fromBase: (k) => k,
-  }),
-  affine({
-    code: "R",
-    symbol: "°R",
-    name: "Rankine",
-    dimension: "temperature",
-    system: "Imperial",
-    aliases: ["r", "rankine", "°r"],
-    priority: 4,
-    toBase: (v) => (v * 5) / 9,
-    fromBase: (k) => (k * 9) / 5,
-  }),
-];
-
-const ENERGY_UNITS: ReadonlyArray<UnitDefinition<"energy">> = [
-  linear({
-    code: "J",
-    symbol: "J",
-    name: "Joule",
-    dimension: "energy",
-    system: "SI",
-    factorToBase: 1,
-    aliases: ["joule", "joules"],
-    priority: 1,
-  }),
-  linear({
-    code: "kJ",
-    symbol: "kJ",
-    name: "Kilojoule",
-    dimension: "energy",
-    system: "SI",
-    factorToBase: 1_000,
-    aliases: ["kilojoule", "kilojoules"],
-    priority: 2,
-  }),
-  linear({
-    code: "MJ",
-    symbol: "MJ",
-    name: "Megajoule",
-    dimension: "energy",
-    system: "SI",
-    factorToBase: 1e6,
-    aliases: ["megajoule"],
-    priority: 7,
-  }),
-  linear({
-    code: "GJ",
-    symbol: "GJ",
-    name: "Gigajoule",
-    dimension: "energy",
-    system: "SI",
-    factorToBase: 1e9,
-    aliases: ["gigajoule"],
-    priority: 10,
-  }),
-  linear({
-    code: "cal",
-    symbol: "cal",
-    name: "calorie (small / thermochemical)",
-    dimension: "energy",
+export const ANGLE_UNITS: ReadonlyArray<UnitDefinition<"angle">> = [
+  {
+    code: "deg",
+    symbol: "°",
+    name: "Degree",
+    dimension: "angle",
     system: "Scientific",
-    factorToBase: 4.184,
-    aliases: ["calorie", "calories"],
-    priority: 4,
-  }),
-  linear({
-    code: "kcal",
-    symbol: "kcal",
-    name: "Calorie (food / kilocalorie)",
-    dimension: "energy",
+    priority: 1,
+    aliases: ["degree", "degrees", "deg"],
+    conversion: UnitConversion.Linear({ factorToBase: DEG_TO_RAD }),
+  },
+  {
+    code: "rad",
+    symbol: "rad",
+    name: "Radian",
+    dimension: "angle",
+    system: "SI",
+    priority: 2,
+    aliases: ["radian", "radians"],
+    conversion: UnitConversion.Linear({ factorToBase: 1 }),
+  },
+  {
+    code: "grad",
+    symbol: "grad",
+    name: "Gradian",
+    dimension: "angle",
     system: "Scientific",
-    factorToBase: 4_184,
-    aliases: ["Cal", "Calorie", "Calories", "kilocalorie", "foodcal"],
     priority: 3,
-  }),
-  linear({
-    code: "Wh",
-    symbol: "Wh",
-    name: "Watt-hour",
-    dimension: "energy",
-    system: "SI",
-    factorToBase: 3_600,
-    aliases: ["watthour"],
-    priority: 6,
-  }),
-  linear({
-    code: "kWh",
-    symbol: "kWh",
-    name: "Kilowatt-hour",
-    dimension: "energy",
-    system: "SI",
-    factorToBase: 3_600_000,
-    aliases: ["kilowatthour"],
+    aliases: ["gradian", "gradians", "gon"],
+    conversion: UnitConversion.Linear({ factorToBase: GRAD_TO_RAD }),
+  },
+  {
+    code: "turn",
+    symbol: "rev",
+    name: "Revolution (Turn)",
+    dimension: "angle",
+    system: "Scientific",
+    priority: 4,
+    aliases: ["turn", "turns", "revolution", "revolutions", "rev", "cycle"],
+    conversion: UnitConversion.Linear({ factorToBase: TURN_TO_RAD }),
+  },
+  {
+    code: "arcmin",
+    symbol: "′",
+    name: "Arcminute",
+    dimension: "angle",
+    system: "Scientific",
     priority: 5,
-  }),
-  linear({
-    code: "eV",
-    symbol: "eV",
-    name: "Electronvolt",
-    dimension: "energy",
+    aliases: ["arcminute", "arcminutes", "moa"],
+    conversion: UnitConversion.Linear({ factorToBase: DEG_TO_RAD / 60 }),
+  },
+  {
+    code: "arcsec",
+    symbol: "″",
+    name: "Arcsecond",
+    dimension: "angle",
     system: "Scientific",
-    factorToBase: 1.602_176_634e-19,
-    aliases: ["electronvolt", "electronvolts"],
-    priority: 9,
-  }),
-  linear({
-    code: "BTU",
-    symbol: "BTU",
-    name: "British Thermal Unit",
-    dimension: "energy",
-    system: "Imperial",
-    factorToBase: 1_055.055_852_62,
-    aliases: ["btu"],
+    priority: 6,
+    aliases: ["arcsecond", "arcseconds"],
+    conversion: UnitConversion.Linear({ factorToBase: DEG_TO_RAD / 3600 }),
+  },
+];
+
+export const ANGULAR_VELOCITY_UNITS: ReadonlyArray<UnitDefinition<"angular_velocity">> = [
+  {
+    code: "rad_s",
+    symbol: "rad/s",
+    name: "Radian per second",
+    dimension: "angular_velocity",
+    system: "SI",
+    priority: 1,
+    aliases: ["rad/s", "radian/second"],
+    conversion: UnitConversion.Linear({ factorToBase: 1 }),
+  },
+  {
+    code: "rpm",
+    symbol: "r/min",
+    name: "Revolution per minute",
+    dimension: "angular_velocity",
+    system: "Scientific",
+    priority: 2,
+    aliases: ["rpm", "r/min", "rev/min", "revolution/minute"],
+    conversion: UnitConversion.Linear({ factorToBase: TURN_TO_RAD / 60 }),
+  },
+  {
+    code: "deg_s",
+    symbol: "°/s",
+    name: "Degree per second",
+    dimension: "angular_velocity",
+    system: "Scientific",
+    priority: 3,
+    aliases: ["deg/s", "°/s", "degree/second"],
+    conversion: UnitConversion.Linear({ factorToBase: DEG_TO_RAD }),
+  },
+  {
+    code: "r_s",
+    symbol: "r/s",
+    name: "Revolution per second",
+    dimension: "angular_velocity",
+    system: "Scientific",
+    priority: 4,
+    aliases: ["r/s", "rps", "rev/s", "revolution/second"],
+    conversion: UnitConversion.Linear({ factorToBase: TURN_TO_RAD }),
+  },
+  {
+    code: "rad_min",
+    symbol: "rad/min",
+    name: "Radian per minute",
+    dimension: "angular_velocity",
+    system: "SI",
+    priority: 5,
+    aliases: ["rad/min", "radian/minute"],
+    conversion: UnitConversion.Linear({ factorToBase: 1 / 60 }),
+  },
+  {
+    code: "rad_h",
+    symbol: "rad/h",
+    name: "Radian per hour",
+    dimension: "angular_velocity",
+    system: "SI",
+    priority: 6,
+    aliases: ["rad/h", "radian/hour"],
+    conversion: UnitConversion.Linear({ factorToBase: 1 / 3600 }),
+  },
+  {
+    code: "rad_d",
+    symbol: "rad/d",
+    name: "Radian per day",
+    dimension: "angular_velocity",
+    system: "SI",
+    priority: 7,
+    aliases: ["rad/d", "radian/day"],
+    conversion: UnitConversion.Linear({ factorToBase: 1 / 86_400 }),
+  },
+  {
+    code: "deg_min",
+    symbol: "°/min",
+    name: "Degree per minute",
+    dimension: "angular_velocity",
+    system: "Scientific",
     priority: 8,
-  }),
-  linear({
-    code: "ft_lbf",
-    symbol: "ft·lbf",
-    name: "Foot-pound force",
-    dimension: "energy",
-    system: "Imperial",
-    factorToBase: 1.355_817_948_331_4,
-    aliases: ["ftlbf", "footpound"],
+    aliases: ["deg/min", "°/min", "degree/minute"],
+    conversion: UnitConversion.Linear({ factorToBase: DEG_TO_RAD / 60 }),
+  },
+  {
+    code: "deg_h",
+    symbol: "°/h",
+    name: "Degree per hour",
+    dimension: "angular_velocity",
+    system: "Scientific",
+    priority: 9,
+    aliases: ["deg/h", "°/h", "degree/hour"],
+    conversion: UnitConversion.Linear({ factorToBase: DEG_TO_RAD / 3600 }),
+  },
+  {
+    code: "deg_d",
+    symbol: "°/d",
+    name: "Degree per day",
+    dimension: "angular_velocity",
+    system: "Scientific",
+    priority: 10,
+    aliases: ["deg/d", "°/d", "degree/day"],
+    conversion: UnitConversion.Linear({ factorToBase: DEG_TO_RAD / 86_400 }),
+  },
+  {
+    code: "r_h",
+    symbol: "r/h",
+    name: "Revolution per hour",
+    dimension: "angular_velocity",
+    system: "Scientific",
     priority: 11,
-  }),
+    aliases: ["r/h", "rph", "revolution/hour"],
+    conversion: UnitConversion.Linear({ factorToBase: TURN_TO_RAD / 3600 }),
+  },
+  {
+    code: "r_d",
+    symbol: "r/d",
+    name: "Revolution per day",
+    dimension: "angular_velocity",
+    system: "Scientific",
+    priority: 12,
+    aliases: ["r/d", "rpd", "revolution/day"],
+    conversion: UnitConversion.Linear({ factorToBase: TURN_TO_RAD / 86_400 }),
+  },
 ];
-
-const ALL_UNITS: ReadonlyArray<AnyUnit> = [
-  ...DISTANCE_UNITS,
-  ...SPEED_UNITS,
-  ...AREA_UNITS,
-  ...VOLUME_UNITS,
-  ...MASS_UNITS,
-  ...TEMPERATURE_UNITS,
-  ...ENERGY_UNITS,
-];
-
-const byPriority: Order.Order<AnyUnit> = Order.mapInput(
-  Order.Number,
-  (unit: AnyUnit) => unit.priority,
-);
-
-const BY_EXACT_CODE = HashMap.fromIterable<string, AnyUnit>(
-  Arr.map(ALL_UNITS, (u) => [u.code, u] as const),
-);
-
-const BY_LOWER_TOKEN = HashMap.fromIterable<string, AnyUnit>(
-  Arr.flatMap(ALL_UNITS, (u) => [
-    [u.code.toLowerCase(), u] as const,
-    [u.symbol.toLowerCase(), u] as const,
-    [u.name.toLowerCase(), u] as const,
-    ...Arr.map(u.aliases, (alias) => [alias.toLowerCase(), u] as const),
-  ]),
-);
-
-const BY_DIMENSION = {
-  distance: Arr.sort(DISTANCE_UNITS, byPriority),
-  speed: Arr.sort(SPEED_UNITS, byPriority),
-  area: Arr.sort(AREA_UNITS, byPriority),
-  volume: Arr.sort(VOLUME_UNITS, byPriority),
-  mass: Arr.sort(MASS_UNITS, byPriority),
-  temperature: Arr.sort(TEMPERATURE_UNITS, byPriority),
-  energy: Arr.sort(ENERGY_UNITS, byPriority),
-} satisfies { readonly [D in UnitDimension]: ReadonlyArray<UnitDefinition<D>> };
-
-const lookup = (token: string): Option.Option<AnyUnit> => {
-  const trimmed = token.trim();
-
-  if (trimmed.length === 0) {
-    return Option.none();
-  }
-
-  return HashMap.get(BY_EXACT_CODE, trimmed).pipe(
-    Option.orElse(() => HashMap.get(BY_LOWER_TOKEN, trimmed.toLowerCase())),
-  );
-};
-
-const compatibleTargets = (from: AnyUnit): ReadonlyArray<AnyUnit> =>
-  Arr.filter(
-    ALL_UNITS,
-    (candidate) => candidate.dimension === from.dimension && candidate.code !== from.code,
-  );
-
-const matchDimension = <D extends UnitDimension>(
-  dimension: D,
-  pool: ReadonlyArray<UnitDefinition<D>>,
-  from: AnyUnit,
-  to: AnyUnit,
-): Option.Option<{
-  readonly dimension: D;
-  readonly from: UnitDefinition<D>;
-  readonly to: UnitDefinition<D>;
-}> => {
-  if (from.dimension !== dimension || to.dimension !== dimension) {
-    return Option.none();
-  }
-
-  const fromTyped = Arr.findFirst(pool, (u) => u.code === from.code);
-  const toTyped = Arr.findFirst(pool, (u) => u.code === to.code);
-
-  return Option.all([fromTyped, toTyped]).pipe(
-    Option.map(([resolvedFrom, resolvedTo]) => ({
-      dimension,
-      from: resolvedFrom,
-      to: resolvedTo,
-    })),
-  );
-};
-
-const sameDimension = (from: AnyUnit, to: AnyUnit): Option.Option<SameDimensionPair> =>
-  matchDimension("distance", BY_DIMENSION.distance, from, to).pipe(
-    Option.orElse(() => matchDimension("speed", BY_DIMENSION.speed, from, to)),
-    Option.orElse(() => matchDimension("area", BY_DIMENSION.area, from, to)),
-    Option.orElse(() => matchDimension("volume", BY_DIMENSION.volume, from, to)),
-    Option.orElse(() => matchDimension("mass", BY_DIMENSION.mass, from, to)),
-    Option.orElse(() => matchDimension("temperature", BY_DIMENSION.temperature, from, to)),
-    Option.orElse(() => matchDimension("energy", BY_DIMENSION.energy, from, to)),
-  );
-
-export const Units = {
-  all: ALL_UNITS,
-  byDimension: BY_DIMENSION,
-  lookup,
-  compatibleTargets,
-  sameDimension,
-} as const;

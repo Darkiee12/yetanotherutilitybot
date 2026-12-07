@@ -141,6 +141,11 @@ const dispatchSlashCommand = (
           "Incompatible Units",
           `Cannot convert **${from.name}** (${from.dimension}) to **${to.name}** (${to.dimension}).`,
         ),
+      InvalidValue: ({ input, from, to }) =>
+        buildErrorResponse(
+          "Invalid Input Value",
+          `Cannot convert \`${NumberFormatter.format(input)}\` from **${from.name}** to **${to.name}** (division by zero or non-finite result).`,
+        ),
       Success: ({ input, output, from, to, linearFactor }) => {
         const equation = NumberFormatter.formatEquation(input, output, from, to);
         const legend = NumberFormatter.formatUnitLegend(from, to);

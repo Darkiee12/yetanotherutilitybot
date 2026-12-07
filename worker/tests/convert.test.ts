@@ -85,6 +85,9 @@ const expectSuccess = (value: number, pair: string) =>
     IncompatibleDimensions: ({ from, to }) => {
       throw new Error(`Unexpected IncompatibleDimensions: ${from.code} -> ${to.code}`);
     },
+    InvalidValue: ({ input, from, to }) => {
+      throw new Error(`Unexpected InvalidValue: ${input} (${from.code} -> ${to.code})`);
+    },
   });
 
 describe("PairParser", () => {
@@ -147,6 +150,52 @@ describe("ConvertEngine conversions", () => {
     expect(expectSuccess(1, "kcal -> J").output).toBeCloseTo(4_184, 10);
     expect(expectSuccess(1, "cal -> J").output).toBeCloseTo(4.184, 10);
     expect(expectSuccess(1, "kWh -> MJ").output).toBeCloseTo(3.6, 10);
+  });
+
+  test("converts data storage (SI decimal and IEC binary) and bandwidth accurately", () => {
+    expect(expectSuccess(1, "B -> bit").output).toBeCloseTo(8, 10);
+    expect(expectSuccess(1, "KiB -> B").output).toBeCloseTo(1024, 10);
+    expect(expectSuccess(1, "MiB -> KiB").output).toBeCloseTo(1024, 10);
+    expect(expectSuccess(1, "GB -> GiB").output).toBeCloseTo(1e9 / 1024 ** 3, 8);
+    expect(expectSuccess(1, "ZB -> GB").output).toBeCloseTo(1e12, 1);
+    expect(expectSuccess(1, "ZiB -> GiB").output).toBeCloseTo(1024 ** 4, 1);
+    expect(expectSuccess(1, "MBps -> Mbps").output).toBeCloseTo(8, 10);
+    expect(expectSuccess(100, "Mbps -> MBps").output).toBeCloseTo(12.5, 10);
+    expect(expectSuccess(1, "Gbps -> GBps").output).toBeCloseTo(0.125, 10);
+    expect(expectSuccess(1, "MiBps -> Mbps").output).toBeCloseTo((1024 * 1024 * 8) / 1e6, 8);
+  });
+
+  test("converts time, angle, angular velocity, pressure, power, force, torque, sound, resolution, CSS, and electricity", () => {
+    expect(expectSuccess(1, "h -> s").output).toBeCloseTo(3600, 10);
+    expect(expectSuccess(1, "millennium -> yr").output).toBeCloseTo(1000, 10);
+    expect(expectSuccess(1, "s -> ps").output).toBeCloseTo(1e12, 1);
+    expect(expectSuccess(180, "deg -> rad").output).toBeCloseTo(Math.PI, 10);
+    expect(expectSuccess(90, "deg -> grad").output).toBeCloseTo(100, 10);
+    expect(expectSuccess(60, "rpm -> r_s").output).toBeCloseTo(1, 10);
+    expect(expectSuccess(1, "r_s -> rad_s").output).toBeCloseTo(2 * Math.PI, 10);
+    expect(expectSuccess(1, "atm -> Pa").output).toBeCloseTo(101_325, 10);
+    expect(expectSuccess(1, "kW -> W").output).toBeCloseTo(1000, 10);
+    expect(expectSuccess(1, "kgf -> N").output).toBeCloseTo(9.80665, 8);
+    expect(expectSuccess(1, "Bel -> dB").output).toBeCloseTo(10, 10);
+    expect(expectSuccess(1, "Np -> dB").output).toBeCloseTo(8.685889638, 6);
+    expect(expectSuccess(96, "dpi -> dot_m").output).toBeCloseTo(96 / 0.0254, 4);
+    expect(expectSuccess(2, "rem -> px").output).toBeCloseTo(32, 10);
+    expect(expectSuccess(100, "vh -> px").output).toBeCloseTo(1080, 10);
+    expect(expectSuccess(1, "Ah -> coul").output).toBeCloseTo(3600, 10);
+    expect(expectSuccess(1, "kOhm -> Ohm").output).toBeCloseTo(1000, 10);
+  });
+
+  test("converts reciprocal frequency-wavelength and fuel pairs and rejects zero division", () => {
+    expect(expectSuccess(100, "MHz -> wl_m").output).toBeCloseTo(2.99792458, 8);
+    expect(expectSuccess(10, "L_100km -> km_L").output).toBeCloseTo(10, 10);
+    expect(Option.isNone(expectSuccess(100, "MHz -> wl_m").linearFactor)).toBe(true);
+    expect(Option.isSome(expectSuccess(1, "wl_m -> wl_cm").linearFactor)).toBe(true);
+    expect(ConversionOutcome.$is("InvalidValue")(ConvertEngine.convert(0, "MHz -> wl_m"))).toBe(
+      true,
+    );
+    expect(
+      ConversionOutcome.$is("InvalidValue")(ConvertEngine.convert(0, "L_100km -> mpg_us")),
+    ).toBe(true);
   });
 
   test("rejects meaningless cross-dimension pairs like angstrom to celsius", () => {
