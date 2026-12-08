@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+const fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrincipalKindDto {
@@ -32,6 +36,8 @@ pub struct CardRenderDto {
     pub commit_message: String,
     pub deadline: Option<i64>,
     pub is_read_only: bool,
+    pub editable: bool,
+    pub spoiler: bool,
     pub allowed_editors: Vec<PrincipalDto>,
     pub commit_count: u32,
 }
@@ -47,6 +53,12 @@ pub struct CreateGistRequest {
     pub timestamp: i64,
     pub deadline: Option<i64>,
     pub allowed_editors: Vec<PrincipalDto>,
+    #[serde(default)]
+    pub spoiler: bool,
+    #[serde(default = "default_true")]
+    pub editable: bool,
+    #[serde(default)]
+    pub commit_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,6 +73,8 @@ pub struct HeadModalData {
     pub created_by_name: String,
     pub deadline: Option<i64>,
     pub allowed_editors: Vec<PrincipalDto>,
+    pub editable: bool,
+    pub spoiler: bool,
     pub default_commit_message: String,
 }
 
@@ -120,7 +134,29 @@ pub struct UpdateSettingsRequest {
     pub deadline: Option<i64>,
     pub allowed_editors: Vec<PrincipalDto>,
     #[serde(default)]
+    pub editable: Option<bool>,
+    #[serde(default)]
     pub now_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ForkDepthDto {
+    Full,
+    Shallow,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkGistRequest {
+    pub author_id: String,
+    pub author_name: String,
+    pub timestamp: i64,
+    pub depth: ForkDepthDto,
+    #[serde(default)]
+    pub title_override: Option<String>,
+    #[serde(default)]
+    pub target_version: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

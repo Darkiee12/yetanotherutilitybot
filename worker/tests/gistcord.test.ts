@@ -43,6 +43,8 @@ const MockWebhookPayloadSchema = Schema.Struct({
   allowed_mentions: Schema.optional(MockAllowedMentionsSchema),
   data: Schema.optional(
     Schema.Struct({
+      flags: Schema.optional(Schema.Finite),
+      components: Schema.optional(Schema.Array(Schema.Unknown)),
       allowed_mentions: Schema.optional(MockAllowedMentionsSchema),
     }),
   ),
@@ -96,7 +98,15 @@ interface MockInteractionPayload {
     readonly custom_id?: string;
     readonly component_type?: number;
     readonly values?: ReadonlyArray<string>;
-    readonly options?: ReadonlyArray<{ readonly name: string; readonly type: number }>;
+    readonly options?: ReadonlyArray<{
+      readonly name: string;
+      readonly type: number;
+      readonly options?: ReadonlyArray<{
+        readonly name: string;
+        readonly type: number;
+        readonly value?: string;
+      }>;
+    }>;
     readonly components?: ReadonlyArray<{
       readonly type: number;
       readonly label?: string;
@@ -652,12 +662,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
     });
 
     expect(modalRes.status).toBe(200);
-
-    const modalJson = decodeInteractionResponse(await modalRes.json());
-
-    expect(modalJson.type).toBe(9);
-    expect(modalJson.data?.custom_id).toBe(CustomId.encodeNew());
-    expect(modalJson.data?.components?.length).toBe(5);
+    const initMsg = await h.registerPublicMessageFromMultipart("19999", "100", modalRes);
+    expect(initMsg.files.has(GistConstants.INIT_FILENAME)).toBe(true);
+    expect(
+      (initMsg.payload.data?.flags ?? 0) & Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits),
+    ).toBe(Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits));
 
     const createSubmitRes = await h.dispatch({
       id: "12",
@@ -1318,6 +1327,349 @@ describe("gistcord modular worker & DO end-to-end", () => {
 
     expect(patch.payload.flags).toBe(Number(DiscordConstants.FLAG_EPHEMERAL.bits));
     expect(patch.files.has("blame-v1.txt")).toBe(true);
+  });
+
+  test("supports Flow A git-init staging, Gist Policy (Editable + immutable Spoiler/Reveal), Repost, /gist fork (full & shallow), and ephemeral /gist help", async () => {
+    const h = await createMockHarness();
+
+    const helpRes = await h.dispatch({
+      id: "5001",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 2,
+      token: "tok-help",
+      version: 1,
+      channel_id: "100",
+      member: makeMember("1001", "alice"),
+      data: {
+        id: "50",
+        name: "gist",
+        type: 1,
+        options: [{ name: "help", type: 1 }],
+      },
+    });
+
+    expect(helpRes.status).toBe(200);
+    const helpJson = decodeInteractionResponse(await helpRes.json());
+    expect(helpJson.type).toBe(4);
+    expect((helpJson.data?.flags ?? 0) & Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits)).toBe(
+      Number(DiscordConstants.FLAG_EPHEMERAL_V2.bits),
+    );
+    const helpStr = JSON.stringify(helpJson);
+    expect(helpStr).toContain("Zero-Storage Guarantee");
+    expect(helpStr).toContain("history.gistcord");
+
+    const initRes = await h.dispatch({
+      id: "5002",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 2,
+      token: "tok-init",
+      version: 1,
+      channel_id: "100",
+      app_permissions: BOT_FULL_PERMS,
+      member: makeMember("1001", "alice"),
+      data: {
+        id: "50",
+        name: "gist",
+        type: 1,
+        options: [{ name: "new", type: 1 }],
+      },
+    });
+
+    const initMsg = await h.registerPublicMessageFromMultipart("30001", "100", initRes);
+    expect(initMsg.files.has(GistConstants.INIT_FILENAME)).toBe(true);
+    expect(JSON.stringify(initMsg.payload)).toContain("empty — no commits yet");
+
+    const initSetBtnRes = await h.dispatch({
+      id: "5003",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-init-set-btn",
+      version: 1,
+      channel_id: "100",
+      member: makeMember("1001", "alice"),
+      message: h.buildDiscordMessageJson(initMsg),
+      data: { custom_id: CustomId.encodeInitSettingButton(), component_type: 2 },
+    });
+
+    const initSetModal = decodeInteractionResponse(await initSetBtnRes.json());
+    expect(initSetModal.type).toBe(9);
+    const initSetModalStr = JSON.stringify(initSetModal);
+    expect(initSetModalStr).toContain('"type":22');
+    expect(initSetModalStr).toContain('"value":"editable"');
+    expect(initSetModalStr).toContain('"value":"spoiler"');
+
+    await h.dispatch({
+      id: "5004",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 5,
+      token: "tok-init-set-sub",
+      version: 1,
+      channel_id: "100",
+      member: makeMember("1001", "alice"),
+      message: h.buildDiscordMessageJson(initMsg),
+      data: {
+        custom_id: CustomId.encodeInitSettingModal(),
+        components: [
+          {
+            type: 18,
+            label: "Title",
+            component: { type: 4, custom_id: "title", value: "Secret Plan" },
+          },
+          {
+            type: 18,
+            label: "Extension",
+            component: { type: 4, custom_id: "ext", value: "md" },
+          },
+          {
+            type: 18,
+            label: "Gist Policy",
+            component: { type: 22, custom_id: "policy", values: ["editable", "spoiler"] },
+          },
+        ],
+      },
+    });
+
+    const initSetPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-init-set-sub"),
+      "tok-init-set-sub patch",
+    );
+
+    const updatedInitBytes = requireDefined(
+      initSetPatch.files.get(GistConstants.INIT_FILENAME),
+      "updated init.gistcord",
+    );
+
+    const storedInit1 = h.storeFile(GistConstants.INIT_FILENAME, updatedInitBytes);
+    initMsg.files.set(GistConstants.INIT_FILENAME, updatedInitBytes);
+    initMsg.attachmentUrls.set(GistConstants.INIT_FILENAME, storedInit1.url);
+
+    const initEditBtnRes = await h.dispatch({
+      id: "5005",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-init-edit-btn",
+      version: 1,
+      channel_id: "100",
+      member: makeMember("1001", "alice"),
+      message: h.buildDiscordMessageJson(initMsg),
+      data: { custom_id: CustomId.encodeInitEditButton(), component_type: 2 },
+    });
+
+    const initEditModal = decodeInteractionResponse(await initEditBtnRes.json());
+    expect(initEditModal.type).toBe(9);
+    expect(initEditModal.data?.custom_id).toBe(CustomId.encodeInitEditModal());
+
+    await h.dispatch({
+      id: "5006",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 5,
+      token: "tok-init-edit-sub",
+      version: 1,
+      channel_id: "100",
+      member: makeMember("1001", "alice"),
+      message: h.buildDiscordMessageJson(initMsg),
+      data: {
+        custom_id: CustomId.encodeInitEditModal(),
+        components: [
+          {
+            type: 18,
+            label: "Content",
+            component: { type: 4, custom_id: "content", value: "Top secret line 1\\nLine 2" },
+          },
+          {
+            type: 18,
+            label: "Commit Message",
+            component: { type: 4, custom_id: "message", value: "init secret" },
+          },
+        ],
+      },
+    });
+
+    const initEditPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-init-edit-sub"),
+      "tok-init-edit-sub patch",
+    );
+
+    const editedInitBytes = requireDefined(
+      initEditPatch.files.get(GistConstants.INIT_FILENAME),
+      "edited init.gistcord",
+    );
+
+    const storedInit2 = h.storeFile(GistConstants.INIT_FILENAME, editedInitBytes);
+    initMsg.files.set(GistConstants.INIT_FILENAME, editedInitBytes);
+    initMsg.attachmentUrls.set(GistConstants.INIT_FILENAME, storedInit2.url);
+
+    await h.dispatch({
+      id: "5007",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-init-diff",
+      version: 1,
+      channel_id: "100",
+      member: makeMember("1001", "alice"),
+      message: h.buildDiscordMessageJson(initMsg),
+      data: { custom_id: CustomId.encodeInitDiffButton(), component_type: 2 },
+    });
+
+    const diffPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-init-diff"),
+      "tok-init-diff patch",
+    );
+
+    expect(JSON.stringify(diffPatch.payload)).toContain("+Top secret line 1");
+
+    const initCommitRes = await h.dispatch({
+      id: "5008",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-init-commit",
+      version: 1,
+      channel_id: "100",
+      app_permissions: BOT_FULL_PERMS,
+      member: makeMember("1001", "alice"),
+      message: h.buildDiscordMessageJson(initMsg),
+      data: { custom_id: CustomId.encodeInitCommitButton(), component_type: 2 },
+    });
+
+    const publicMsg = await h.registerPublicMessageFromMultipart("30002", "100", initCommitRes);
+    expect(publicMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
+    const publicStr = JSON.stringify(publicMsg.payload);
+    expect(publicStr).not.toContain("Top secret line 1");
+    expect(publicStr).toContain(CustomId.encodeRevealButton());
+    expect(publicStr).toContain(CustomId.encodeRepostButton());
+
+    await h.dispatch({
+      id: "5009",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-reveal",
+      version: 1,
+      channel_id: "100",
+      member: makeMember("1002", "bob"),
+      message: h.buildDiscordMessageJson(publicMsg),
+      data: { custom_id: CustomId.encodeRevealButton(), component_type: 2 },
+    });
+
+    const revealPatch = requireDefined(
+      h.webhookPatches.find((p) => p.token === "tok-reveal"),
+      "tok-reveal patch",
+    );
+
+    expect(JSON.stringify(revealPatch.payload)).toContain("Top secret line 1");
+
+    const postSetBtnRes = await h.dispatch({
+      id: "5010",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-post-set-btn",
+      version: 1,
+      channel_id: "100",
+      member: makeMember("1001", "alice"),
+      message: h.buildDiscordMessageJson(publicMsg),
+      data: { custom_id: CustomId.encodeSettingButton(), component_type: 2 },
+    });
+
+    const postSetModal = decodeInteractionResponse(await postSetBtnRes.json());
+    const postSetModalStr = JSON.stringify(postSetModal);
+    expect(postSetModalStr).toContain('"value":"editable"');
+    expect(postSetModalStr).not.toContain('"value":"spoiler"');
+
+    const repostRes = await h.dispatch({
+      id: "5011",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-repost",
+      version: 1,
+      channel_id: "100",
+      app_permissions: BOT_FULL_PERMS,
+      member: makeMember("1001", "alice"),
+      message: h.buildDiscordMessageJson(publicMsg),
+      data: { custom_id: CustomId.encodeRepostButton(), component_type: 2 },
+    });
+
+    const repostMsg = await h.registerPublicMessageFromMultipart("30003", "100", repostRes);
+    expect(repostMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
+    expect(JSON.stringify(repostMsg.payload)).toContain(CustomId.encodeRevealButton());
+
+    const forkFullRes = await h.dispatch({
+      id: "5012",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 2,
+      token: "tok-fork-full",
+      version: 1,
+      channel_id: "100",
+      app_permissions: BOT_FULL_PERMS,
+      member: makeMember("1002", "bob"),
+      data: {
+        id: "50",
+        name: "gist",
+        type: 1,
+        options: [
+          {
+            name: "fork",
+            type: 1,
+            options: [
+              {
+                name: "message_url",
+                type: 3,
+                value: "https://discord.com/channels/999/100/30002",
+              },
+              { name: "depth", type: 3, value: "full" },
+            ],
+          },
+        ],
+      },
+    });
+
+    const forkFullMsg = await h.registerPublicMessageFromMultipart("30004", "100", forkFullRes);
+    expect(forkFullMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
+    expect(JSON.stringify(forkFullMsg.payload)).toContain(CustomId.encodeRevealButton());
+
+    const forkShallowRes = await h.dispatch({
+      id: "5013",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-fork-shallow",
+      version: 1,
+      channel_id: "100",
+      app_permissions: BOT_FULL_PERMS,
+      member: makeMember("1002", "bob"),
+      message: h.buildDiscordMessageJson(publicMsg),
+      data: {
+        custom_id: CustomId.encodeToolSelect(),
+        component_type: 3,
+        values: ["fork_shallow"],
+      },
+    });
+
+    const forkShallowMsg = await h.registerPublicMessageFromMultipart(
+      "30005",
+      "100",
+      forkShallowRes,
+    );
+
+    expect(forkShallowMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
+    expect(JSON.stringify(forkShallowMsg.payload)).toContain(CustomId.encodeRevealButton());
+
+    const forkAtV1Res = await h.dispatch({
+      id: "5014",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-fork-at-v1",
+      version: 1,
+      channel_id: "100",
+      app_permissions: BOT_FULL_PERMS,
+      member: makeMember("1002", "bob"),
+      message: h.buildDiscordMessageJson(publicMsg),
+      data: {
+        custom_id: CustomId.encodeLogAction("30002", 1, "frk"),
+        component_type: 2,
+      },
+    });
+
+    const forkAtV1Msg = await h.registerPublicMessageFromMultipart("30006", "100", forkAtV1Res);
+    expect(forkAtV1Msg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
+    expect(JSON.stringify(forkAtV1Msg.payload)).toContain(CustomId.encodeRevealButton());
   });
 });
 

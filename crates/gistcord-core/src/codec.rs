@@ -1,6 +1,7 @@
 use crate::constants::{
     COMMIT_HASH_BYTES, DRAFT_FLAG_HAS_ANCHOR, DRAFT_FORMAT_VERSION, FORMAT_VERSION,
-    HAS_DEADLINE_NONE, HAS_DEADLINE_SOME, HEADER_FLAGS_DEFAULT, MAGIC_DRAFT, MAGIC_HISTORY,
+    HAS_DEADLINE_NONE, HAS_DEADLINE_SOME, HEADER_FLAGS_DEFAULT, HEADER_FLAG_READ_ONLY, HEADER_FLAG_SPOILER,
+    MAGIC_DRAFT, MAGIC_HISTORY,
     MAX_ALLOWED_EDITORS, MAX_COMMITS, MAX_ENCRYPTED_ANCHOR_BYTES, PAYLOAD_KIND_KEYFRAME,
     PAYLOAD_KIND_REVERSE_DELTA,
 };
@@ -47,6 +48,8 @@ pub struct Metadata {
     pub created_at: i64,
     pub deadline: Option<i64>,
     pub allowed_editors: AllowedEditors,
+    pub spoiler: bool,
+    pub editable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +61,8 @@ pub struct MetadataRef<'a> {
     pub created_at: i64,
     pub deadline: Option<i64>,
     pub allowed_editors: AllowedEditors,
+    pub spoiler: bool,
+    pub editable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,6 +327,7 @@ impl HistoryArchive {
     /// Returns [`CoreError`] if validation or decoding fails.
     pub fn read_metadata_ref<'a>(
         reader: &mut ByteReader<'a>,
+        flags: u8,
     ) -> Result<MetadataRef<'a>, CoreError> {
         let title = reader.read_str()?;
         let ext = reader.read_str()?;
@@ -355,6 +361,8 @@ impl HistoryArchive {
             created_at,
             deadline,
             allowed_editors: AllowedEditors::from_trusted(allowed_editors),
+            spoiler: (flags & HEADER_FLAG_SPOILER) != 0,
+            editable: (flags & HEADER_FLAG_READ_ONLY) == 0,
         })
     }
 
@@ -398,7 +406,7 @@ impl HistoryArchive {
     ) -> Result<(HistoryHeader, MetadataRef<'_>, CommitHeader<'_>), CoreError> {
         let mut reader = ByteReader::new(bytes);
         let header = Self::read_header(&mut reader)?;
-        let metadata = Self::read_metadata_ref(&mut reader)?;
+        let metadata = Self::read_metadata_ref(&mut reader, header.flags)?;
         let head_offset =
             usize::try_from(header.head_offset).map_err(|_| CoreError::LengthOverflow)?;
         reader.set_position(head_offset)?;
@@ -414,7 +422,7 @@ impl HistoryArchive {
     ) -> Result<(HistoryHeader, MetadataRef<'_>, Vec<CommitHeader<'_>>), CoreError> {
         let mut reader = ByteReader::new(bytes);
         let header = Self::read_header(&mut reader)?;
-        let metadata = Self::read_metadata_ref(&mut reader)?;
+        let metadata = Self::read_metadata_ref(&mut reader, header.flags)?;
         let head_offset =
             usize::try_from(header.head_offset).map_err(|_| CoreError::LengthOverflow)?;
         reader.set_position(head_offset)?;
@@ -439,6 +447,8 @@ impl HistoryArchive {
             created_at: meta_ref.created_at,
             deadline: meta_ref.deadline,
             allowed_editors: meta_ref.allowed_editors,
+            spoiler: meta_ref.spoiler,
+            editable: meta_ref.editable,
         };
         let mut commits = Vec::with_capacity(headers.len());
         for h in headers {
@@ -481,7 +491,14 @@ impl HistoryArchive {
 
         writer.write_bytes(&MAGIC_HISTORY);
         writer.write_u8(FORMAT_VERSION);
-        writer.write_u8(HEADER_FLAGS_DEFAULT);
+        let mut flags = 0u8;
+        if history.metadata.spoiler {
+            flags |= HEADER_FLAG_SPOILER;
+        }
+        if !history.metadata.editable {
+            flags |= HEADER_FLAG_READ_ONLY;
+        }
+        writer.write_u8(flags);
         let commit_count =
             u32::try_from(history.commits.len()).map_err(|_| CoreError::LengthOverflow)?;
         writer.write_u32(commit_count);
@@ -592,7 +609,7 @@ impl HistoryArchive {
         let mut writer = ByteWriter::with_capacity(estimated);
         writer.write_bytes(&MAGIC_HISTORY);
         writer.write_u8(FORMAT_VERSION);
-        writer.write_u8(HEADER_FLAGS_DEFAULT);
+        writer.write_u8(header.flags);
         writer.write_u32(new_count);
         writer.write_u32(header.head_offset);
         writer.write_bytes(metadata_slice);

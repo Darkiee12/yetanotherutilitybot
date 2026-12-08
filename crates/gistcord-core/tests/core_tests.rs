@@ -41,6 +41,9 @@ fn make_initial_history(
             kind: PrincipalKindDto::User,
             id: "100002".to_owned(),
         }],
+        editable: true,
+        spoiler: false,
+        commit_message: None,
     };
     let json = serde_json::to_string(&req)?;
     Ok(create_gist_impl(&json)?)
@@ -103,6 +106,9 @@ fn backtick_escaping_cow_fast_path_and_v2_budget_enforcement() -> TestResult {
         timestamp: 1_700_000_000,
         deadline: None,
         allowed_editors: vec![],
+            editable: true,
+        spoiler: false,
+        commit_message: None,
     };
     let Err(err) = create_gist_impl(&serde_json::to_string(&req)?) else {
         return Err("budget exceeded expected".into());
@@ -347,6 +353,7 @@ fn log_commit_inspect_revert_and_settings_flow() -> TestResult {
             id: "999999".to_owned(),
         }],
         now_unix: Some(1_700_000_030),
+        editable: None,
     };
     let (set_resp, h4) = update_settings_impl(&h3, &serde_json::to_string(&set_req)?)?;
     let WasmResponse::Card { card: set_card } = set_resp else {
@@ -638,6 +645,9 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
         timestamp: 1_700_000_000,
         deadline: None,
         allowed_editors: Vec::new(),
+        editable: true,
+        spoiler: false,
+        commit_message: None,
     };
     let (resp1, hist1) = create_gist_impl(&serde_json::to_string(&create_no_deadline)?)?;
     let WasmResponse::Card { card: card1 } = resp1 else {
@@ -665,6 +675,9 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
         timestamp: 1_700_000_000,
         deadline: Some(1_700_003_600),
         allowed_editors: Vec::new(),
+        editable: true,
+        spoiler: false,
+        commit_message: None,
     };
     let (resp2, hist2) = create_gist_impl(&serde_json::to_string(&create_with_deadline)?)?;
     let WasmResponse::Card { card: active_card } = resp2 else {
@@ -683,12 +696,7 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
             now_unix: 1_700_003_601,
         })?,
     )?;
-    let WasmResponse::Card {
-        card: read_only_card,
-    } = lazy_resp
-    else {
-        return Err(format!("unexpected: {lazy_resp:?}").into());
-    };
+    let WasmResponse::Card { card: read_only_card } = lazy_resp else { return Err(format!("unexpected: {lazy_resp:?}").into()); };
     assert!(read_only_card.is_read_only);
     assert_eq!(read_only_card.version, 1);
     assert_eq!(read_only_card.commit_count, 1);
@@ -700,14 +708,10 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
         deadline: Some(1_700_007_200),
         allowed_editors: Vec::new(),
         now_unix: Some(1_700_003_605),
+        editable: None,
     };
     let (unlock_resp, hist3) = update_settings_impl(&hist2, &serde_json::to_string(&unlock_req)?)?;
-    let WasmResponse::Card {
-        card: unlocked_card,
-    } = unlock_resp
-    else {
-        return Err(format!("unexpected: {unlock_resp:?}").into());
-    };
+    let WasmResponse::Card { card: unlocked_card } = unlock_resp else { return Err(format!("unexpected: {unlock_resp:?}").into()); };
     assert!(!unlocked_card.is_read_only);
     assert!(
         unlocked_card
@@ -730,5 +734,188 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
     assert!(meta.formatted_text.contains("**Top Contributors:**"));
 
     let _ = hist3;
+    Ok(())
+}
+
+#[test]
+fn spoiler_and_editable_policy_flags_and_immutability() -> TestResult {
+    let create_req = CreateGistRequest {
+        title: "Secret".to_owned(),
+        ext: Some("md".to_owned()),
+        content: "Hidden body".to_owned(),
+        author_id: "100".to_owned(),
+        author_name: "alice".to_owned(),
+        timestamp: 1_700_000_000,
+        deadline: None,
+        allowed_editors: Vec::new(),
+        editable: false,
+        spoiler: true,
+        commit_message: Some("custom init".to_owned()),
+    };
+    let (create_resp, hist1) = create_gist_impl(&serde_json::to_string(&create_req)?)?;
+    let WasmResponse::Card { card } = create_resp else {
+        return Err(format!("unexpected: {create_resp:?}").into());
+    };
+    assert!(card.spoiler);
+    assert!(!card.editable);
+    assert!(card.is_read_only);
+    assert!(card.body_text.contains("||"));
+    assert!(!card.body_text.contains("Hidden body"));
+    assert!(card.header_text.contains("custom init"));
+
+    let WasmResponse::HeadModal { data: head } = read_head_for_modal_impl(&hist1)? else {
+        return Err("expected HeadModal".into());
+    };
+    assert!(head.spoiler);
+    assert!(!head.editable);
+    assert_eq!(head.content, "Hidden body");
+
+    let unlock_req = UpdateSettingsRequest {
+        title: "Secret".to_owned(),
+        ext: Some("md".to_owned()),
+        deadline: None,
+        allowed_editors: Vec::new(),
+        now_unix: Some(1_700_000_010),
+        editable: Some(true),
+    };
+    let (unlock_resp, hist2) = update_settings_impl(&hist1, &serde_json::to_string(&unlock_req)?)?;
+    let WasmResponse::Card { card: unlocked } = unlock_resp else {
+        return Err(format!("unexpected: {unlock_resp:?}").into());
+    };
+    assert!(unlocked.editable);
+    assert!(!unlocked.is_read_only);
+    assert!(unlocked.spoiler);
+
+    let draft_req = PrepareDraftRequest {
+        base_hash: head.head_hash,
+        author_id: "100".to_owned(),
+        message: Some("v2".to_owned()),
+        content: "Updated secret".to_owned(),
+        encrypted_anchor: None,
+    };
+    let (draft_resp, draft_bytes) = prepare_draft_impl(&hist2, &serde_json::to_string(&draft_req)?)?;
+    let WasmResponse::DraftPrepared { data: draft_data } = draft_resp else {
+        return Err("expected DraftPrepared".into());
+    };
+    let commit_req = CommitDraftRequest {
+        author_id: "100".to_owned(),
+        author_name: "alice".to_owned(),
+        timestamp: 1_700_000_020,
+        expected_draft_hash: draft_data.draft_hash,
+    };
+    let (commit_resp, maybe_hist3) =
+        commit_draft_impl(&hist2, &draft_bytes, &serde_json::to_string(&commit_req)?)?;
+    let WasmResponse::Card { card: committed } = commit_resp else {
+        return Err(format!("unexpected: {commit_resp:?}").into());
+    };
+    assert!(maybe_hist3.is_some());
+    assert!(committed.spoiler);
+    assert!(committed.editable);
+    assert!(!committed.body_text.contains("Updated secret"));
+    Ok(())
+}
+
+#[test]
+fn fork_gist_full_and_shallow() -> TestResult {
+    use gistcord_core::dto::{ForkDepthDto, ForkGistRequest};
+    use gistcord_core::wasm::fork_gist_impl;
+
+    let create_req = CreateGistRequest {
+        title: "Original".to_owned(),
+        ext: Some("rs".to_owned()),
+        content: "fn main() { println!(\"v1\"); }".to_owned(),
+        author_id: "100".to_owned(),
+        author_name: "alice".to_owned(),
+        timestamp: 1_700_000_000,
+        deadline: Some(1_700_000_500),
+        allowed_editors: vec![PrincipalDto {
+            kind: PrincipalKindDto::User,
+            id: "200".to_owned(),
+        }],
+        editable: false,
+        spoiler: true,
+        commit_message: None,
+    };
+    let (_, hist1) = create_gist_impl(&serde_json::to_string(&create_req)?)?;
+    let WasmResponse::HeadModal { data: head } = read_head_for_modal_impl(&hist1)? else {
+        return Err("expected HeadModal".into());
+    };
+    let draft_req = PrepareDraftRequest {
+        base_hash: head.head_hash,
+        author_id: "100".to_owned(),
+        message: Some("bump to v2".to_owned()),
+        content: "fn main() { println!(\"v2\"); }".to_owned(),
+        encrypted_anchor: None,
+    };
+    let (draft_resp, draft_bytes) = prepare_draft_impl(&hist1, &serde_json::to_string(&draft_req)?)?;
+    let WasmResponse::DraftPrepared { data: draft_data } = draft_resp else {
+        return Err("expected DraftPrepared".into());
+    };
+    let commit_req = CommitDraftRequest {
+        author_id: "100".to_owned(),
+        author_name: "alice".to_owned(),
+        timestamp: 1_700_000_100,
+        expected_draft_hash: draft_data.draft_hash,
+    };
+    let (_, maybe_hist2) =
+        commit_draft_impl(&hist1, &draft_bytes, &serde_json::to_string(&commit_req)?)?;
+    let hist2 = maybe_hist2.ok_or("missing hist2")?;
+
+    let full_req = ForkGistRequest {
+        author_id: "300".to_owned(),
+        author_name: "bob".to_owned(),
+        depth: ForkDepthDto::Full,
+        timestamp: 1_700_000_200,
+        title_override: None,
+        target_version: None,
+    };
+    let (full_resp, full_bytes) = fork_gist_impl(&hist2, &serde_json::to_string(&full_req)?)?;
+    let WasmResponse::Card { card: full_card } = full_resp else { return Err("expected card".into()); };
+    assert_eq!(full_card.commit_count, 2);
+    assert_eq!(full_card.version, 2);
+    assert!(full_card.spoiler);
+    assert!(full_card.editable);
+    assert!(!full_card.is_read_only);
+    let WasmResponse::HeadModal { data: full_head } = read_head_for_modal_impl(&full_bytes)? else { return Err("expected full head".into()); };
+    assert_eq!(full_head.created_by_id, "300");
+    assert_eq!(full_head.allowed_editors.len(), 0);
+    assert!(full_head.deadline.is_none());
+
+    let shallow_req = ForkGistRequest {
+        author_id: "300".to_owned(),
+        author_name: "bob".to_owned(),
+        depth: ForkDepthDto::Shallow,
+        timestamp: 1_700_000_200,
+        title_override: None,
+        target_version: None,
+    };
+    let (shallow_resp, shallow_bytes) =
+        fork_gist_impl(&hist2, &serde_json::to_string(&shallow_req)?)?;
+    let WasmResponse::Card { card: shallow_card } = shallow_resp else { return Err("expected card".into()); };
+    assert_eq!(shallow_card.commit_count, 1);
+    assert_eq!(shallow_card.version, 1);
+    assert!(shallow_card.spoiler);
+    assert!(shallow_card.editable);
+    let WasmResponse::HeadModal { data: shallow_head } = read_head_for_modal_impl(&shallow_bytes)? else { return Err("expected shallow head".into()); };
+    assert_eq!(shallow_head.content, "fn main() { println!(\"v2\"); }");
+    assert_eq!(shallow_head.created_by_id, "300");
+
+    let historical_req = ForkGistRequest {
+        author_id: "300".to_owned(),
+        author_name: "bob".to_owned(),
+        depth: ForkDepthDto::Full,
+        timestamp: 1_700_000_250,
+        title_override: None,
+        target_version: Some(1),
+    };
+    let (hist_resp, hist_bytes) =
+        fork_gist_impl(&hist2, &serde_json::to_string(&historical_req)?)?;
+    let WasmResponse::Card { card: hist_card } = hist_resp else { return Err("expected card".into()); };
+    assert_eq!(hist_card.commit_count, 1);
+    assert_eq!(hist_card.version, 1);
+    assert!(hist_card.spoiler);
+    let WasmResponse::HeadModal { data: hist_head } = read_head_for_modal_impl(&hist_bytes)? else { return Err("expected hist head".into()); };
+    assert_eq!(hist_head.content, "fn main() { println!(\"v1\"); }");
+    assert_eq!(hist_head.created_by_id, "300");
     Ok(())
 }

@@ -3,6 +3,8 @@ pub const MAGIC_DRAFT: [u8; 4] = *b"GDRF";
 pub const FORMAT_VERSION: u8 = 1;
 pub const DRAFT_FORMAT_VERSION: u8 = 2;
 pub const HEADER_FLAGS_DEFAULT: u8 = 0;
+pub const HEADER_FLAG_SPOILER: u8 = 1 << 0;
+pub const HEADER_FLAG_READ_ONLY: u8 = 1 << 1;
 pub const DRAFT_FLAG_HAS_ANCHOR: u8 = 1 << 0;
 pub const MAX_ENCRYPTED_ANCHOR_BYTES: usize = 1024;
 

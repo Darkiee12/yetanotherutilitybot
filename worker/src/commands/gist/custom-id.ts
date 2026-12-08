@@ -8,6 +8,14 @@ export class InvalidCustomIdError extends Data.TaggedError("InvalidCustomIdError
 
 export const ParsedCustomIdSchema = Schema.Union([
   Schema.TaggedStruct("NewModal", {}),
+  Schema.TaggedStruct("InitEditButton", {}),
+  Schema.TaggedStruct("InitEditModal", {}),
+  Schema.TaggedStruct("InitSettingButton", {}),
+  Schema.TaggedStruct("InitSettingModal", {}),
+  Schema.TaggedStruct("InitDiffButton", {}),
+  Schema.TaggedStruct("InitCommitButton", {}),
+  Schema.TaggedStruct("RevealButton", {}),
+  Schema.TaggedStruct("RepostButton", {}),
   Schema.TaggedStruct("UpdateButton", {}),
   Schema.TaggedStruct("UpdateModal", {
     originMsgId: Schema.String,
@@ -101,6 +109,22 @@ const parse = (raw: string): Option.Option<ParsedCustomId> => {
   switch (head.value) {
     case "new":
       return parts.length === 1 ? Option.some(ParsedCustomId.NewModal()) : Option.none();
+    case "ined":
+      return parts.length === 1 ? Option.some(ParsedCustomId.InitEditButton()) : Option.none();
+    case "inedm":
+      return parts.length === 1 ? Option.some(ParsedCustomId.InitEditModal()) : Option.none();
+    case "inset":
+      return parts.length === 1 ? Option.some(ParsedCustomId.InitSettingButton()) : Option.none();
+    case "insetm":
+      return parts.length === 1 ? Option.some(ParsedCustomId.InitSettingModal()) : Option.none();
+    case "indif":
+      return parts.length === 1 ? Option.some(ParsedCustomId.InitDiffButton()) : Option.none();
+    case "incmt":
+      return parts.length === 1 ? Option.some(ParsedCustomId.InitCommitButton()) : Option.none();
+    case "revl":
+      return parts.length === 1 ? Option.some(ParsedCustomId.RevealButton()) : Option.none();
+    case "rpst":
+      return parts.length === 1 ? Option.some(ParsedCustomId.RepostButton()) : Option.none();
     case "upd": {
       if (parts.length === 1) {
         return Option.some(ParsedCustomId.UpdateButton());
@@ -198,6 +222,14 @@ const parse = (raw: string): Option.Option<ParsedCustomId> => {
 export const CustomId = {
   parse,
   encodeNew: (): string => `${GistConstants.CUSTOM_ID_PREFIX}new`,
+  encodeInitEditButton: (): string => `${GistConstants.CUSTOM_ID_PREFIX}ined`,
+  encodeInitEditModal: (): string => `${GistConstants.CUSTOM_ID_PREFIX}inedm`,
+  encodeInitSettingButton: (): string => `${GistConstants.CUSTOM_ID_PREFIX}inset`,
+  encodeInitSettingModal: (): string => `${GistConstants.CUSTOM_ID_PREFIX}insetm`,
+  encodeInitDiffButton: (): string => `${GistConstants.CUSTOM_ID_PREFIX}indif`,
+  encodeInitCommitButton: (): string => `${GistConstants.CUSTOM_ID_PREFIX}incmt`,
+  encodeRevealButton: (): string => `${GistConstants.CUSTOM_ID_PREFIX}revl`,
+  encodeRepostButton: (): string => `${GistConstants.CUSTOM_ID_PREFIX}rpst`,
   encodeUpdateButton: (): string => `${GistConstants.CUSTOM_ID_PREFIX}upd`,
   encodeUpdateModal: (originMsgId: string, baseHash: string): string =>
     `${GistConstants.CUSTOM_ID_PREFIX}upd:${originMsgId}:${baseHash}`,

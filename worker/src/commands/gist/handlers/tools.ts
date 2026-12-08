@@ -7,34 +7,41 @@ import { ToolAction } from "@/commands/gist/domain";
 import { GistPayloads } from "@/commands/gist/payloads";
 import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
+import { ForkHandlers } from "./fork";
 
 const decodeToolAction = Schema.decodeUnknownOption(ToolAction);
 
 const handleToolSelect = (
   ctx: FeatureDispatchContext,
   interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
+): Effect.Effect<FeatureResponse> => {
+  const actionOpt =
+    interaction.data.componentType === ComponentType.enums.StringSelect
+      ? Option.fromUndefinedOr(interaction.data.values[0]).pipe(
+          Option.flatMap((v) => decodeToolAction(v)),
+        )
+      : Option.none<ToolAction>();
+
+  if (Option.isNone(actionOpt)) {
+    return Effect.succeed(
+      HandlerContext.immediateEphemeralError("Invalid Tool", "Unknown tool option selected."),
+    );
+  }
+
+  if (actionOpt.value === "fork_full") {
+    return ForkHandlers.handleCardFork(ctx, interaction, "full");
+  }
+
+  if (actionOpt.value === "fork_shallow") {
+    return ForkHandlers.handleCardFork(ctx, interaction, "shallow");
+  }
+
+  const inspectAction = actionOpt.value;
+
+  return Effect.succeed(
     HandlerContext.deferEphemeral(
       ctx,
       Effect.gen(function* () {
-        const actionOpt =
-          interaction.data.componentType === ComponentType.enums.StringSelect
-            ? Option.fromUndefinedOr(interaction.data.values[0]).pipe(
-                Option.flatMap((v) => decodeToolAction(v)),
-              )
-            : Option.none();
-
-        if (Option.isNone(actionOpt)) {
-          yield* HandlerContext.patchOriginalError(
-            ctx,
-            "Invalid Tool",
-            "Unknown tool option selected.",
-          );
-
-          return;
-        }
-
         const message = yield* HandlerContext.extractMessage(interaction);
 
         const { raw, gzipBytes } = yield* HandlerContext.loadHistoryFromMessage(
@@ -42,7 +49,7 @@ const handleToolSelect = (
           ctx.fetcher,
         );
 
-        yield* Match.value(actionOpt.value).pipe(
+        yield* Match.value(inspectAction).pipe(
           Match.when("adv", () =>
             Effect.gen(function* () {
               const view = yield* GistCore.inspectAdvanceView(raw);
@@ -114,6 +121,7 @@ const handleToolSelect = (
       "Tool Inspection Failed",
     ),
   );
+};
 
 export const ToolHandlers = {
   handleToolSelect,

@@ -33,6 +33,9 @@ fn build_fixture() -> Result<BenchFixture, Box<dyn std::error::Error>> {
         timestamp: 1_700_000_000,
         deadline: None,
         allowed_editors: vec![],
+        editable: true,
+        spoiler: false,
+        commit_message: None,
     };
     let (_, h1) = create_gist_impl(&serde_json::to_string(&req)?)?;
     let mut history = HistoryArchive::decode(&h1)?;

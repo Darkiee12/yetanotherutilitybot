@@ -810,11 +810,48 @@ describe("Hybrid Guild + User-Install architecture", () => {
       data: { id: "50", name: "gist", type: 1, options: [{ name: "new", type: 1 }] },
     });
 
-    const foreignAllowedJson = decodeInteractionResponse(await foreignAllowedRes.json());
+    const foreignInitMsg = await h.registerPublicMessageFromMultipart(
+      "29001",
+      "900",
+      foreignAllowedRes,
+    );
+
+    expect(foreignInitMsg.files.has(GistConstants.INIT_FILENAME)).toBe(true);
+
+    const foreignSetBtnRes = await h.dispatch({
+      id: "1010",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-foreign-set-btn",
+      version: 1,
+      guild_id: "777",
+      channel_id: "900",
+      context: 0,
+      authorizing_integration_owners: { "1": "1001" },
+      member: {
+        user: {
+          id: "1001",
+          username: "alice",
+          discriminator: "0000",
+          global_name: null,
+          avatar: null,
+        },
+        roles: [],
+        joined_at: "2025-01-01T00:00:00.000Z",
+        deaf: false,
+        mute: false,
+        flags: 0,
+        permissions: EXTERNAL_APPS_PERMS,
+      },
+      message: h.buildDiscordMessageJson(foreignInitMsg),
+      data: { custom_id: CustomId.encodeInitSettingButton(), component_type: 2 },
+    });
+
+    const foreignAllowedJson = decodeInteractionResponse(await foreignSetBtnRes.json());
     expect(foreignAllowedJson.type).toBe(9);
     expect(JSON.stringify(foreignAllowedJson)).toContain('"type":7');
 
-    const dmModalRes = await h.dispatch({
+    const dmInitRes = await h.dispatch({
       id: "102",
       application_id: h.env.DISCORD_APPLICATION_ID,
       type: 2,
@@ -831,6 +868,29 @@ describe("Hybrid Guild + User-Install architecture", () => {
         avatar: null,
       },
       data: { id: "50", name: "gist", type: 1, options: [{ name: "new", type: 1 }] },
+    });
+
+    const dmInitMsg = await h.registerPublicMessageFromMultipart("29002", "200", dmInitRes);
+    expect(dmInitMsg.files.has(GistConstants.INIT_FILENAME)).toBe(true);
+
+    const dmModalRes = await h.dispatch({
+      id: "1020",
+      application_id: h.env.DISCORD_APPLICATION_ID,
+      type: 3,
+      token: "tok-dm-set-btn",
+      version: 1,
+      channel_id: "200",
+      context: 2,
+      authorizing_integration_owners: { "1": "1001" },
+      user: {
+        id: "1001",
+        username: "alice",
+        discriminator: "0000",
+        global_name: null,
+        avatar: null,
+      },
+      message: h.buildDiscordMessageJson(dmInitMsg),
+      data: { custom_id: CustomId.encodeInitSettingButton(), component_type: 2 },
     });
 
     const dmModalJson = decodeInteractionResponse(await dmModalRes.json());

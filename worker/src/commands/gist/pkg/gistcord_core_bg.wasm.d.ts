@@ -3,6 +3,7 @@
 export const memory: WebAssembly.Memory;
 export const commit_draft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
 export const create_gist: (a: number, b: number, c: number) => void;
+export const fork_gist: (a: number, b: number, c: number, d: number, e: number) => void;
 export const inspect_advance_view: (a: number, b: number, c: number) => void;
 export const inspect_blame: (a: number, b: number, c: number) => void;
 export const inspect_commit: (a: number, b: number, c: number, d: number, e: number) => void;

@@ -42,6 +42,7 @@ export const LockSettingsRequestSchema = Schema.Struct({
   ext: Schema.NullOr(Schema.String),
   deadlineChoice: Schema.NullOr(Schema.String),
   allowedEditors: Schema.Array(PrincipalSchema),
+  editable: Schema.NullOr(Schema.Boolean),
   timestamp: Schema.Finite,
 });
 
@@ -100,8 +101,17 @@ const checkEditorAccess = (params: {
   readonly createdById: string;
   readonly allowedEditors: ReadonlyArray<{ readonly kind: "user" | "role"; readonly id: string }>;
   readonly deadline: Option.Option<number>;
+  readonly editable: boolean;
   readonly nowUnixSec: number;
 }): Option.Option<{ readonly code: string; readonly message: string }> => {
+  if (!params.editable) {
+    return Option.some({
+      code: "READ_ONLY",
+      message:
+        "This gist is currently read-only (Editable policy is disabled). The creator or a moderator can re-enable editing in Setting.",
+    });
+  }
+
   const isAdmin = params.authorId === params.createdById || params.memberIsModerator;
 
   if (Option.isSome(params.deadline) && params.nowUnixSec > params.deadline.value && !isAdmin) {
@@ -338,6 +348,7 @@ const executeCommitLocked = (
       createdById: head.createdById,
       allowedEditors: head.allowedEditors,
       deadline: Option.fromNullishOr(head.deadline),
+      editable: head.editable,
       nowUnixSec: req.timestamp,
     });
 
@@ -466,6 +477,7 @@ const executeSettingsLocked = (
       deadline: nextDeadline,
       allowedEditors: req.allowedEditors,
       nowUnix: req.timestamp,
+      editable: Option.fromNullishOr(req.editable),
     });
 
     const compressed = yield* Gzip.compress(updated.historyBytes);

@@ -14,9 +14,10 @@ use crate::domain::{
 };
 use crate::dto::{
     CommitDraftRequest, CommitInspectData, CommitInspectOp, CreateGistRequest, DiffInspectData,
-    DraftModalData, FormattedViewData, HeadModalData, InspectCommitRequest, InspectLogRequest,
-    InspectMetadataRequest, LogPageData, MetadataInspectData, PrepareDraftData,
-    PrepareDraftRequest, RenderPublicCardRequest, UpdateSettingsRequest, WasmResponse,
+    DraftModalData, ForkDepthDto, ForkGistRequest, FormattedViewData, HeadModalData,
+    InspectCommitRequest, InspectLogRequest, InspectMetadataRequest, LogPageData,
+    MetadataInspectData, PrepareDraftData, PrepareDraftRequest, RenderPublicCardRequest,
+    UpdateSettingsRequest, WasmResponse,
 };
 use crate::error::CoreError;
 use crate::render::Renderer;
@@ -55,7 +56,10 @@ pub fn create_gist_impl(req_json: &str) -> Result<(WasmResponse, Vec<u8>), CoreE
     let allowed_editors = AllowedEditors::parse(&req.allowed_editors)?;
     let content = GistContent::parse(&req.content)?;
 
-    let commit_msg = CommitMessage::initial_for(&title, &ext);
+    let commit_msg = match req.commit_message.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => CommitMessage::parse_or_default(Some(raw), &title, &ext)?,
+        _ => CommitMessage::initial_for(&title, &ext),
+    };
     let hash = CommitHash::compute(GENESIS_PARENT_HASH, author_id, req.timestamp, &content);
     let added = content.line_count();
 
@@ -67,6 +71,8 @@ pub fn create_gist_impl(req_json: &str) -> Result<(WasmResponse, Vec<u8>), CoreE
         created_at: req.timestamp,
         deadline: req.deadline,
         allowed_editors: allowed_editors.clone(),
+        spoiler: req.spoiler,
+        editable: req.editable,
     };
     let head_ref = CommitHeader {
         version: Version::FIRST,
@@ -92,6 +98,8 @@ pub fn create_gist_impl(req_json: &str) -> Result<(WasmResponse, Vec<u8>), CoreE
             created_at: req.timestamp,
             deadline: req.deadline,
             allowed_editors,
+            spoiler: req.spoiler,
+            editable: req.editable,
         },
         commits: vec![CommitRecord {
             version: Version::FIRST,
@@ -131,6 +139,8 @@ pub fn read_head_for_modal_impl(history_bytes: &[u8]) -> Result<WasmResponse, Co
             created_by_name: metadata.created_by_name.to_owned(),
             deadline: metadata.deadline,
             allowed_editors: metadata.allowed_editors.to_dtos(),
+            editable: metadata.editable,
+            spoiler: metadata.spoiler,
             default_commit_message: default_msg.as_str().to_owned(),
         },
     })
@@ -326,6 +336,9 @@ pub fn update_settings_impl(
     history.metadata.ext = ext;
     history.metadata.deadline = req.deadline;
     history.metadata.allowed_editors = allowed_editors;
+    if let Some(editable) = req.editable {
+        history.metadata.editable = editable;
+    }
 
     let head = history.commits.first().ok_or(CoreError::EmptyHistory)?;
     let head_content = ReverseDelta::decode_keyframe(&head.payload_bytes)?;
@@ -337,6 +350,8 @@ pub fn update_settings_impl(
         created_at: history.metadata.created_at,
         deadline: history.metadata.deadline,
         allowed_editors: history.metadata.allowed_editors.clone(),
+        spoiler: history.metadata.spoiler,
+        editable: history.metadata.editable,
     };
     let head_ref = CommitHeader {
         version: head.version,
@@ -675,6 +690,128 @@ pub fn inspect_metadata_impl(
     })
 }
 
+
+fn resolve_fork_target(
+    history_bytes: &[u8],
+    source: &HistoryFile,
+    target_version: Option<u32>,
+) -> Result<(usize, GistContent, String), CoreError> {
+    let (idx, content) = if let Some(raw_ver) = target_version {
+        let (_, _, headers) = HistoryArchive::scan_headers(history_bytes)?;
+        let target_ver = Version::from_u32(raw_ver)?;
+        let idx = source
+            .commits
+            .iter()
+            .position(|c| c.version == target_ver)
+            .ok_or(CoreError::VersionNotFound(raw_ver))?;
+        let reconstructed = ReverseDelta::reconstruct_version(&headers, target_ver)?;
+        (idx, GistContent::parse(&reconstructed)?)
+    } else {
+        let source_head = source.commits.first().ok_or(CoreError::EmptyHistory)?;
+        let head_str = ReverseDelta::decode_keyframe(&source_head.payload_bytes)?;
+        (0, GistContent::parse(head_str)?)
+    };
+    let target_commit = source.commits.get(idx).ok_or(CoreError::EmptyHistory)?;
+    Ok((idx, content, target_commit.hash.to_hex7_string()))
+}
+
+/// # Errors
+///
+/// Returns [`CoreError`] if validation or decoding fails.
+pub fn fork_gist_impl(
+    history_bytes: &[u8],
+    req_json: &str,
+) -> Result<(WasmResponse, Vec<u8>), CoreError> {
+    let req: ForkGistRequest = serde_json::from_str(req_json)?;
+    let author_id = DiscordId::parse(&req.author_id)?;
+    let mut source = HistoryArchive::decode(history_bytes)?;
+    let (target_idx, head_content, target_hash_hex) =
+        resolve_fork_target(history_bytes, &source, req.target_version)?;
+
+    let title = match req.title_override.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Title::parse(raw)?,
+        _ => source.metadata.title.clone(),
+    };
+    let ext = source.metadata.ext.clone();
+    let spoiler = source.metadata.spoiler;
+    let editable = true;
+    let allowed_editors = AllowedEditors::from_trusted(Vec::new());
+
+    let commits = match req.depth {
+        ForkDepthDto::Full => {
+            let mut sliced = source.commits.split_off(target_idx);
+            if let Some(new_head) = sliced.first_mut() {
+                new_head.payload_kind = PayloadKind::Keyframe;
+                new_head.payload_bytes = head_content.as_bytes().to_vec();
+            }
+            sliced
+        }
+        ForkDepthDto::Shallow => {
+            let source_hash = target_hash_hex;
+            let raw_msg = format!("Forked from {} ({source_hash})", source.metadata.title.as_str());
+            let commit_msg = CommitMessage::parse_or_default(Some(&raw_msg), &title, &ext)?;
+            let hash = CommitHash::compute(GENESIS_PARENT_HASH, author_id, req.timestamp, &head_content);
+            let added = head_content.line_count();
+            vec![CommitRecord {
+                version: Version::FIRST,
+                hash,
+                author_id,
+                author_name: req.author_name.clone(),
+                timestamp: req.timestamp,
+                added,
+                removed: 0,
+                message: commit_msg,
+                payload_kind: PayloadKind::Keyframe,
+                payload_bytes: head_content.as_bytes().to_vec(),
+            }]
+        }
+    };
+
+    let head = commits.first().ok_or(CoreError::EmptyHistory)?;
+    let meta_ref = MetadataRef {
+        title: title.as_str(),
+        ext: ext.as_str(),
+        created_by_id: author_id,
+        created_by_name: &req.author_name,
+        created_at: req.timestamp,
+        deadline: None,
+        allowed_editors: allowed_editors.clone(),
+        spoiler,
+        editable,
+    };
+    let head_ref = CommitHeader {
+        version: head.version,
+        hash: head.hash,
+        author_id: head.author_id,
+        author_name: &head.author_name,
+        timestamp: head.timestamp,
+        added: head.added,
+        removed: head.removed,
+        message: head.message.as_str(),
+        payload_kind: head.payload_kind,
+        payload_bytes: &head.payload_bytes,
+    };
+    let commit_count = u32::try_from(commits.len()).map_err(|_| CoreError::LengthOverflow)?;
+    let card = Renderer::public_card(&meta_ref, &head_ref, commit_count, head_content.as_str(), req.timestamp)?;
+
+    let history = HistoryFile {
+        metadata: Metadata {
+            title,
+            ext,
+            created_by_id: author_id,
+            created_by_name: req.author_name,
+            created_at: req.timestamp,
+            deadline: None,
+            allowed_editors,
+            spoiler,
+            editable,
+        },
+        commits,
+    };
+    let out_bytes = HistoryArchive::encode(&history)?;
+    Ok((WasmResponse::Card { card }, out_bytes))
+}
+
 #[wasm_bindgen]
 #[must_use]
 pub fn create_gist(req_json: &str) -> Vec<u8> {
@@ -788,6 +925,15 @@ pub fn inspect_blame(history_bytes: &[u8]) -> Vec<u8> {
 pub fn inspect_metadata(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
     match inspect_metadata_impl(history_bytes, req_json) {
         Ok(resp) => pack_output(&resp, None),
+        Err(err) => pack_output(&error_response(&err), None),
+    }
+}
+
+#[wasm_bindgen]
+#[must_use]
+pub fn fork_gist(history_bytes: &[u8], req_json: &str) -> Vec<u8> {
+    match fork_gist_impl(history_bytes, req_json) {
+        Ok((resp, bytes)) => pack_output(&resp, Some(&bytes)),
         Err(err) => pack_output(&error_response(&err), None),
     }
 }

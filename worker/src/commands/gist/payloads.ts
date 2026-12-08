@@ -21,7 +21,7 @@ import { DiscordConstants } from "@/shared/constants";
 import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "./constants";
 import { CustomId } from "./custom-id";
-import type { Principal } from "./domain";
+import type { InitDraftState, Principal } from "./domain";
 import { GistSurface } from "./surface";
 import type {
   CardRender,
@@ -78,7 +78,14 @@ const buildDmEditorOptions = (onlyMeDefault: boolean): readonly [SelectOption, S
   }),
 ];
 
-const TOOL_OPTIONS: readonly [SelectOption, SelectOption, SelectOption, SelectOption] = [
+const TOOL_OPTIONS: readonly [
+  SelectOption,
+  SelectOption,
+  SelectOption,
+  SelectOption,
+  SelectOption,
+  SelectOption,
+] = [
   Components.selectOption({
     label: "Advance View",
     value: "adv",
@@ -99,6 +106,16 @@ const TOOL_OPTIONS: readonly [SelectOption, SelectOption, SelectOption, SelectOp
     value: "raw",
     description: "V1 mobile-copyable source and file download",
   }),
+  Components.selectOption({
+    label: "Fork (Full History)",
+    value: "fork_full",
+    description: "Clone this gist with all commits as your own",
+  }),
+  Components.selectOption({
+    label: "Fork (Latest Only)",
+    value: "fork_shallow",
+    description: "Shallow fork (depth=1) from latest commit only",
+  }),
 ];
 
 const decodeUserId = Schema.decodeSync(UserId);
@@ -116,27 +133,53 @@ const buildContainer = (
   accentColor: number,
 ): MessageComponent => Result.getOrThrow(Components.containerOf(children, { accentColor }));
 
-const publicCard = (card: CardRender): MessageComponent =>
-  buildContainer(
+const wrapCodeblock = (lang: string, text: string): string => {
+  const escaped = text.replaceAll("```", "`\u200b``");
+
+  return `\`\`\`${lang}\n${escaped}\n\`\`\``;
+};
+
+const publicCard = (card: CardRender): MessageComponent => {
+  const updateBtn = Components.primaryButton({
+    customId: CustomId.encodeUpdateButton(),
+    label: "Update",
+    disabled: card.isReadOnly,
+  });
+
+  const logBtn = Components.secondaryButton({
+    customId: CustomId.encodeLogPage(0),
+    label: "Log",
+  });
+
+  const settingBtn = Components.secondaryButton({
+    customId: CustomId.encodeSettingButton(),
+    label: "Setting",
+  });
+
+  const repostBtn = Components.secondaryButton({
+    customId: CustomId.encodeRepostButton(),
+    label: "Repost",
+  });
+
+  const buttonRow = card.spoiler
+    ? Components.actionRow([
+        updateBtn,
+        Components.secondaryButton({
+          customId: CustomId.encodeRevealButton(),
+          label: "Reveal",
+        }),
+        logBtn,
+        settingBtn,
+        repostBtn,
+      ])
+    : Components.actionRow([updateBtn, logBtn, settingBtn, repostBtn]);
+
+  return buildContainer(
     [
       Components.textDisplay(card.headerText),
       Components.textDisplay(card.bodyText),
       Components.smallSeparator({ divider: true }),
-      Components.actionRow([
-        Components.primaryButton({
-          customId: CustomId.encodeUpdateButton(),
-          label: "Update",
-          disabled: card.isReadOnly,
-        }),
-        Components.secondaryButton({
-          customId: CustomId.encodeLogPage(0),
-          label: "Log",
-        }),
-        Components.secondaryButton({
-          customId: CustomId.encodeSettingButton(),
-          label: "Setting",
-        }),
-      ]),
+      buttonRow,
       Components.actionRow(
         Components.stringSelect({
           customId: CustomId.encodeToolSelect(),
@@ -150,6 +193,7 @@ const publicCard = (card: CardRender): MessageComponent =>
     ],
     GistConstants.ACCENT_PUBLIC_CARD,
   );
+};
 
 const publicCardReplyBody = (card: CardRender): CreateInteractionResponseBody =>
   InteractionResponse.reply({
@@ -177,6 +221,288 @@ const publicCardInPlacePatchBody = (card: CardRender): EditWebhookMessageBody =>
   flags: DiscordConstants.FLAG_COMPONENTS_V2,
   allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
 });
+
+const formatDeadlineChoiceLabel = (choice: Option.Option<string>): string =>
+  Option.match(choice, {
+    onNone: () => "Unlimited",
+    onSome: (val) =>
+      Match.value(val).pipe(
+        Match.when("1h", () => "1 Hour"),
+        Match.when("24h", () => "24 Hours"),
+        Match.when("7d", () => "7 Days"),
+        Match.when("30d", () => "30 Days"),
+        Match.orElse(() => "Unlimited"),
+      ),
+  });
+
+const initCardComponents = (state: InitDraftState): ReadonlyArray<MessageComponent> => {
+  const extLabel = Option.fromNullishOr(state.ext).pipe(
+    Option.map((s) => s.trim()),
+    Option.filter((s) => s.length > 0),
+    Option.getOrElse(() => GistConstants.DEFAULT_EXT),
+  );
+
+  const hasContent = state.content.length > 0;
+  const policyParts: Array<string> = [state.editable ? "Editable" : "Read-only"];
+
+  if (state.spoiler) {
+    policyParts.push("Spoiler");
+  }
+
+  const deadlineLabel = formatDeadlineChoiceLabel(Option.fromNullishOr(state.deadlineChoice));
+
+  const editorsLabel =
+    state.allowedEditors.length === 0 ? "Anyone" : `${state.allowedEditors.length} selected`;
+
+  const defaultCommitMsg = `Create ${state.title}.${extLabel}`;
+
+  const commitMsg = Option.fromNullishOr(state.commitMessage).pipe(
+    Option.map((s) => s.trim()),
+    Option.filter((s) => s.length > 0),
+    Option.getOrElse(() => defaultCommitMsg),
+  );
+
+  const statusLine = hasContent
+    ? `Message: \`${commitMsg}\` | Ready to commit. Expires after ${GistConstants.EPHEMERAL_TTL_MINUTES} minutes.`
+    : "Initialized empty gist (`git init`). Click **Edit** to add content or **Settings** to configure.";
+
+  const header = [
+    `### New Gist — ${state.title} (\`${extLabel}\`)`,
+    `Policy: **${policyParts.join(", ")}** | Deadline: **${deadlineLabel}** | Editors: **${editorsLabel}**`,
+    statusLine,
+  ].join("\n");
+
+  const body = hasContent
+    ? state.spoiler
+      ? `${wrapCodeblock(extLabel, state.content)}\n-# Spoiler policy enabled — content will be hidden behind a **Reveal** button once committed.`
+      : wrapCodeblock(extLabel, state.content)
+    : "*(empty — no commits yet)*";
+
+  const accent = hasContent ? GistConstants.ACCENT_PREVIEW : GistConstants.ACCENT_INFO;
+
+  return [
+    buildContainer(
+      [
+        Components.textDisplay(header),
+        Components.textDisplay(body),
+        Components.smallSeparator({ divider: true }),
+        Components.actionRow([
+          Components.successButton({
+            customId: CustomId.encodeInitCommitButton(),
+            label: "Commit",
+            disabled: !hasContent,
+          }),
+          Components.secondaryButton({
+            customId: CustomId.encodeInitDiffButton(),
+            label: "Diff",
+            disabled: !hasContent,
+          }),
+          Components.primaryButton({
+            customId: CustomId.encodeInitEditButton(),
+            label: "Edit",
+          }),
+          Components.secondaryButton({
+            customId: CustomId.encodeInitSettingButton(),
+            label: "Settings",
+          }),
+        ]),
+        Components.file(Components.attachmentMedia(GistConstants.INIT_FILENAME), {
+          spoiler: true,
+        }),
+      ],
+      accent,
+    ),
+  ];
+};
+
+const initCardReplyBody = (state: InitDraftState): CreateInteractionResponseBody =>
+  InteractionResponse.ephemeral({
+    components: initCardComponents(state),
+    componentsV2: true,
+    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+  });
+
+const initEditModal = (state: InitDraftState): CreateInteractionResponseBody => {
+  const extLabel = Option.fromNullishOr(state.ext).pipe(
+    Option.map((s) => s.trim()),
+    Option.filter((s) => s.length > 0),
+    Option.getOrElse(() => GistConstants.DEFAULT_EXT),
+  );
+
+  const modalTitle = `Edit ${state.title}`.slice(0, 45);
+
+  const contentInput =
+    state.content.length > 0
+      ? Components.paragraphTextInput({
+          customId: GistConstants.MODAL_FIELD_CONTENT,
+          required: true,
+          maxLength: GistConstants.MAX_CONTENT_CHARS,
+          value: state.content,
+        })
+      : Components.paragraphTextInput({
+          customId: GistConstants.MODAL_FIELD_CONTENT,
+          required: true,
+          maxLength: GistConstants.MAX_CONTENT_CHARS,
+          placeholder: "Paste or write your gist content...",
+        });
+
+  const messageValue = Option.fromNullishOr(state.commitMessage).pipe(
+    Option.map((s) => s.trim()),
+    Option.filter((s) => s.length > 0),
+  );
+
+  const messageInput = Option.match(messageValue, {
+    onNone: () =>
+      Components.shortTextInput({
+        customId: GistConstants.MODAL_FIELD_MESSAGE,
+        required: false,
+        maxLength: GistConstants.MAX_COMMIT_MSG_CHARS,
+        placeholder: `Create ${state.title}.${extLabel}`,
+      }),
+    onSome: (val) =>
+      Components.shortTextInput({
+        customId: GistConstants.MODAL_FIELD_MESSAGE,
+        required: false,
+        maxLength: GistConstants.MAX_COMMIT_MSG_CHARS,
+        value: val,
+      }),
+  });
+
+  const modal = ModalBuilder.empty()
+    .customId(CustomId.encodeInitEditModal())
+    .title(modalTitle)
+    .label({
+      label: "Content",
+      component: contentInput,
+    })
+    .label({
+      label: "Commit Message",
+      component: messageInput,
+    });
+
+  return InteractionResponse.modal(modal);
+};
+
+const initSettingsModal = (
+  state: InitDraftState,
+  surface: GistSurface,
+): CreateInteractionResponseBody => {
+  const editorsSlot = GistSurface.$match(surface, {
+    Guild: () => {
+      const defaultValues = Arr.map(state.allowedEditors, toSelectDefaultValue);
+
+      const mentionableOptions =
+        defaultValues.length > 0
+          ? {
+              customId: GistConstants.MODAL_FIELD_EDITORS,
+              required: false,
+              minValues: 0,
+              maxValues: GistConstants.MAX_ALLOWED_EDITORS,
+              defaultValues,
+            }
+          : {
+              customId: GistConstants.MODAL_FIELD_EDITORS,
+              required: false,
+              minValues: 0,
+              maxValues: GistConstants.MAX_ALLOWED_EDITORS,
+              placeholder: "Leave empty to allow anyone",
+            };
+
+      return {
+        label: "Allowed Editors",
+        description: "Optional users or roles permitted to edit",
+        component: Components.mentionableSelect(mentionableOptions),
+      };
+    },
+    DirectMessage: () => ({
+      label: "Allowed Editors",
+      description: "Choose who can edit this gist in this chat",
+      component: Components.stringSelect({
+        customId: GistConstants.MODAL_FIELD_EDITORS,
+        required: false,
+        placeholder: "Everyone in this chat",
+        options: buildDmEditorOptions(state.allowedEditors.length > 0),
+      }),
+    }),
+  });
+
+  const extInput = Option.match(
+    Option.fromNullishOr(state.ext).pipe(
+      Option.map((s) => s.trim()),
+      Option.filter((s) => s.length > 0),
+    ),
+    {
+      onNone: () =>
+        Components.shortTextInput({
+          customId: GistConstants.MODAL_FIELD_EXT,
+          required: false,
+          maxLength: GistConstants.MAX_EXT_CHARS,
+          placeholder: "txt, ts, rs, py, md...",
+        }),
+      onSome: (val) =>
+        Components.shortTextInput({
+          customId: GistConstants.MODAL_FIELD_EXT,
+          required: false,
+          maxLength: GistConstants.MAX_EXT_CHARS,
+          value: val,
+        }),
+    },
+  );
+
+  const modal = ModalBuilder.empty()
+    .customId(CustomId.encodeInitSettingModal())
+    .title("New Gist Settings")
+    .label({
+      label: "Title",
+      component: Components.shortTextInput({
+        customId: GistConstants.MODAL_FIELD_TITLE,
+        required: true,
+        maxLength: GistConstants.MAX_TITLE_CHARS,
+        value: state.title,
+      }),
+    })
+    .label(editorsSlot)
+    .label({
+      label: "Extension",
+      description: "Language tag for syntax highlighting",
+      component: extInput,
+    })
+    .label({
+      label: "Edit Deadline",
+      component: Components.stringSelect({
+        customId: GistConstants.MODAL_FIELD_DEADLINE,
+        required: false,
+        placeholder: formatDeadlineChoiceLabel(Option.fromNullishOr(state.deadlineChoice)),
+        options: DEADLINE_OPTIONS,
+      }),
+    })
+    .label({
+      label: "Gist Policy",
+      description: "Spoiler cannot be changed after creation",
+      component: Components.checkboxGroup({
+        customId: GistConstants.MODAL_FIELD_POLICY,
+        required: false,
+        minValues: 0,
+        maxValues: 2,
+        options: [
+          Components.checkboxOption({
+            label: "Editable",
+            value: GistConstants.POLICY_EDITABLE,
+            description: "Allow updates and commits to this gist",
+            default: state.editable,
+          }),
+          Components.checkboxOption({
+            label: "Spoiler",
+            value: GistConstants.POLICY_SPOILER,
+            description: "Hide content behind a Reveal button (immutable)",
+            default: state.spoiler,
+          }),
+        ],
+      }),
+    });
+
+  return InteractionResponse.modal(modal);
+};
 
 const newModal = (surface: GistSurface): CreateInteractionResponseBody => {
   const editorsSlot = GistSurface.$match(surface, {
@@ -363,6 +689,26 @@ const settingsModal = (
         placeholder: "Keep current deadline",
         options: DEADLINE_OPTIONS,
       }),
+    })
+    .label({
+      label: "Gist Policy",
+      description: head.spoiler
+        ? "Spoiler is locked on and cannot be changed"
+        : "Toggle whether this gist accepts edits",
+      component: Components.checkboxGroup({
+        customId: GistConstants.MODAL_FIELD_POLICY,
+        required: false,
+        minValues: 0,
+        maxValues: 1,
+        options: [
+          Components.checkboxOption({
+            label: "Editable",
+            value: GistConstants.POLICY_EDITABLE,
+            description: "Allow updates and commits to this gist",
+            default: head.editable,
+          }),
+        ],
+      }),
     });
 
   return InteractionResponse.modal(modal);
@@ -543,6 +889,10 @@ const commitInspectorComponents = (
         customId: CustomId.encodeLogAction(originMsgId, commit.version, "rev"),
         label: `Revert to v${commit.version}`,
       }),
+      Components.secondaryButton({
+        customId: CustomId.encodeLogAction(originMsgId, commit.version, "frk"),
+        label: `Fork at v${commit.version}`,
+      }),
     ]),
   ];
 
@@ -565,6 +915,42 @@ const ephemeralNoticeComponents = (
   buildContainer(
     [Components.textDisplay(`### ${heading}`), Components.textDisplay(body)],
     accentColor,
+  ),
+];
+
+const helpComponents = (): ReadonlyArray<MessageComponent> => [
+  buildContainer(
+    [
+      Components.textDisplay("### Gist — Collaborative Version-Controlled Gists"),
+      Components.textDisplay(
+        [
+          "**Commands**",
+          "- `/gist new` — Initializes an empty staging card (`git init`). Use **Edit** and **Settings** to configure content, title, syntax extension, deadline, editors, and policy, preview your **Diff**, then click **Commit** to publish.",
+          "- `/gist fork <message_url> [depth]` — Clones an existing gist as your own with `full` history (default) or `shallow` (`depth=1`, latest commit only). In DMs or User-Install servers, use **Inspect & Tools → Fork** directly on the card.",
+          "- `/gist help` — Shows this private guide.",
+        ].join("\n"),
+      ),
+      Components.smallSeparator({ divider: true }),
+      Components.textDisplay(
+        [
+          "**Gist Policy & Card Controls**",
+          "- **Editable** — Controls whether new commits are allowed. Creators and moderators can toggle this anytime in **Setting**.",
+          "- **Spoiler** — Hides public card content behind a private **Reveal** button. Set during creation and **cannot be changed afterward** (also preserved on forks).",
+          "- **Update / Log / Setting / Repost** — Propose edits with live diff previews, browse commit history/snapshots/reverts (or **Fork at vN** directly from any historical commit), manage permissions, or repost a fresh copy of the card.",
+          "- **Inspect & Tools** — View line-numbered **Advance View**, line-by-line **Blame**, **Metadata**, mobile-friendly **Copy Raw Source**, or **Fork**.",
+        ].join("\n"),
+      ),
+      Components.smallSeparator({ divider: true }),
+      Components.textDisplay(
+        [
+          "**Privacy & Zero-Storage Guarantee**",
+          "This bot stores **zero** gist data on any external server. No database, KV, D1, R2, or Durable Object persistent storage is used.",
+          "- All gist content, commit history, and metadata live exclusively inside the `history.gistcord` file attached to your Discord message (and temporary `init.gistcord` / `draft.gistcord` files on ephemeral previews).",
+          "- The Cloudflare Worker only processes bytes in memory during each interaction. An in-memory Durable Object lock is used solely to serialize concurrent edits and holds no persistent state.",
+        ].join("\n"),
+      ),
+    ],
+    GistConstants.ACCENT_INFO,
   ),
 ];
 
@@ -656,12 +1042,6 @@ const anchorExpiredV1 = (params: {
   });
 };
 
-const wrapCodeblock = (lang: string, text: string): string => {
-  const escaped = text.replaceAll("```", "`\u200b``");
-
-  return `\`\`\`${lang}\n${escaped}\n\`\`\``;
-};
-
 const diffResponseComponents = (diff: DiffInspect): ReadonlyArray<MessageComponent> => {
   const header = `Diff against \`${diff.baseHash}\` (\`+${diff.added} -${diff.removed}\`)${
     diff.headMoved ? ` — HEAD is now \`${diff.headHash}\`` : ""
@@ -733,6 +1113,10 @@ export const GistPayloads = {
   publicCardPatchBody,
   publicCardWebhookPatchBody,
   publicCardInPlacePatchBody,
+  initCardComponents,
+  initCardReplyBody,
+  initEditModal,
+  initSettingsModal,
   newModal,
   updateModal,
   settingsModal,
@@ -741,6 +1125,7 @@ export const GistPayloads = {
   logPageComponents,
   commitInspectorComponents,
   ephemeralNoticeComponents,
+  helpComponents,
   rawSourceV1,
   overflowV1,
   staleConflictV1,
