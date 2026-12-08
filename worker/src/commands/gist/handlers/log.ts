@@ -1,7 +1,7 @@
 import { Effect, Match, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import { ComponentType } from "effecord/model/message";
-import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
 import { AnchorToken } from "@/shared/anchor";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
@@ -262,6 +262,63 @@ const handleLogActionButton = (
   op: LogCommitOp,
 ): Effect.Effect<FeatureResponse> => {
   const transport = GistTransport.resolve(interaction, ctx.env.DISCORD_APPLICATION_ID);
+
+  if (op === "frk") {
+    return Effect.gen(function* () {
+      const surface = yield* GistSurface.resolve(interaction);
+      yield* GistSurface.assertCanCreatePublic(surface);
+
+      const authorId = GistSurface.userId(surface);
+
+      const { raw } = yield* GistTransport.$match(transport, {
+        BotChannel: ({ channelId }) =>
+          HandlerContext.loadHistoryByMessageId(ctx, channelId, originMsgId),
+        WebhookAnchor: ({ applicationId }) =>
+          Effect.gen(function* () {
+            const inspectorMsg = yield* HandlerContext.extractMessage(interaction);
+
+            const anchorBytes = yield* HandlerContext.loadAnchorFromMessage(
+              inspectorMsg,
+              ctx.fetcher,
+            );
+
+            const anchorToken = yield* AnchorToken.decrypt({
+              secret: ctx.env.ANCHOR_TOKEN_SECRET,
+              encryptedAnchor: anchorBytes,
+              originMsgId,
+              authorId,
+            });
+
+            return yield* HandlerContext.loadHistoryByWebhookToken(ctx, applicationId, anchorToken);
+          }),
+      });
+
+      const forked = yield* GistCore.forkGist(raw, {
+        authorId,
+        authorName: GistSurface.username(surface),
+        timestamp: HandlerContext.nowUnixSec(),
+        depth: "full",
+        targetVersion: Option.some(version),
+      });
+
+      const compressed = yield* Gzip.compress(forked.historyBytes);
+      const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
+
+      return FeatureResponse.Multipart({
+        body: GistPayloads.publicCardReplyBody(forked.card),
+        files: [upload],
+      });
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(
+          HandlerContext.immediateEphemeralError(
+            "Could Not Fork Commit",
+            HandlerContext.formatErrorMessage(err),
+          ),
+        ),
+      ),
+    );
+  }
 
   return Effect.succeed(
     HandlerContext.deferEphemeral(

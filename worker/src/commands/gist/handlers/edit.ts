@@ -28,6 +28,13 @@ const handleUpdateButton = (
     const nowUnixSec = HandlerContext.nowUnixSec();
     const deadlineOpt = Option.fromNullishOr(head.deadline);
 
+    if (!head.editable) {
+      return HandlerContext.immediateEphemeralError(
+        "Gist Is Read-Only",
+        "This gist is currently read-only (Editable policy is disabled). The creator or a moderator can re-enable editing in Setting.",
+      );
+    }
+
     if (Option.exists(deadlineOpt, (deadline) => nowUnixSec > deadline)) {
       const readOnlyCard = yield* GistCore.renderPublicCard(raw, nowUnixSec);
 

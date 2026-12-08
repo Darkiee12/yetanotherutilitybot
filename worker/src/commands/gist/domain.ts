@@ -21,11 +21,22 @@ export const DeadlineChoice = Schema.Literals(["unlimited", "1h", "24h", "7d", "
 
 export type DeadlineChoice = typeof DeadlineChoice.Type;
 
-export const ToolAction = Schema.Literals(["adv", "blm", "meta", "raw"]);
+export const ForkDepth = Schema.Literals(["full", "shallow"]);
+
+export type ForkDepth = typeof ForkDepth.Type;
+
+export const ToolAction = Schema.Literals([
+  "adv",
+  "blm",
+  "meta",
+  "raw",
+  "fork_full",
+  "fork_shallow",
+]);
 
 export type ToolAction = typeof ToolAction.Type;
 
-export const LogCommitOp = Schema.Literals(["snap", "dprev", "dhead", "rev"]);
+export const LogCommitOp = Schema.Literals(["snap", "dprev", "dhead", "rev", "frk"]);
 
 export type LogCommitOp = typeof LogCommitOp.Type;
 
@@ -39,6 +50,19 @@ export const PrincipalSchema = Schema.Struct({
 });
 
 export type Principal = typeof PrincipalSchema.Type;
+
+export const InitDraftStateSchema = Schema.Struct({
+  title: Schema.String,
+  ext: Schema.NullOr(Schema.String),
+  content: Schema.String,
+  commitMessage: Schema.NullOr(Schema.String),
+  deadlineChoice: Schema.NullOr(Schema.String),
+  allowedEditors: Schema.Array(PrincipalSchema),
+  editable: Schema.Boolean,
+  spoiler: Schema.Boolean,
+});
+
+export type InitDraftState = typeof InitDraftStateSchema.Type;
 
 export class PermissionDeniedError extends Data.TaggedError("PermissionDeniedError")<{
   readonly reason: string;

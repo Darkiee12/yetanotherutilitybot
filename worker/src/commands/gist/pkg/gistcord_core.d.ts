@@ -5,6 +5,8 @@ export function commit_draft(history_bytes: Uint8Array | number[], draft_bytes: 
 
 export function create_gist(req_json: string): Uint8Array;
 
+export function fork_gist(history_bytes: Uint8Array | number[], req_json: string): Uint8Array;
+
 export function inspect_advance_view(history_bytes: Uint8Array | number[]): Uint8Array;
 
 export function inspect_blame(history_bytes: Uint8Array | number[]): Uint8Array;
@@ -33,6 +35,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly commit_draft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly create_gist: (a: number, b: number, c: number) => void;
+    readonly fork_gist: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly inspect_advance_view: (a: number, b: number, c: number) => void;
     readonly inspect_blame: (a: number, b: number, c: number) => void;
     readonly inspect_commit: (a: number, b: number, c: number, d: number, e: number) => void;

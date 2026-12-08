@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate } from "effect";
+import { Array as Arr, Effect, Option, Predicate } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
   MessageComponentInteraction,
@@ -76,7 +76,11 @@ const parseSettingsModalInputs = (interaction: ModalSubmitInteraction, surface: 
     },
   });
 
-  return { title, ext, deadlineChoice, allowedEditors, actorId } as const;
+  const editable = fields
+    .getCheckboxGroup(GistConstants.MODAL_FIELD_POLICY)
+    .pipe(Option.map((vals) => Arr.contains(vals, GistConstants.POLICY_EDITABLE)));
+
+  return { title, ext, deadlineChoice, allowedEditors, editable, actorId } as const;
 };
 
 const handleSettingModalSubmit = (
@@ -104,6 +108,7 @@ const handleSettingModalSubmit = (
               ext: Option.getOrNull(parsed.ext),
               deadlineChoice: Option.getOrNull(parsed.deadlineChoice),
               allowedEditors: parsed.allowedEditors,
+              editable: Option.getOrNull(parsed.editable),
               timestamp: HandlerContext.nowUnixSec(),
             });
 
@@ -165,6 +170,7 @@ const handleSettingModalSubmit = (
               ext: Option.getOrNull(parsed.ext),
               deadlineChoice: Option.getOrNull(parsed.deadlineChoice),
               allowedEditors: parsed.allowedEditors,
+              editable: Option.getOrNull(parsed.editable),
               timestamp: HandlerContext.nowUnixSec(),
             });
 

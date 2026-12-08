@@ -2,6 +2,7 @@ import { Data, Effect, Option, Schema } from "effect";
 import {
   commit_draft,
   create_gist,
+  fork_gist,
   initSync,
   inspect_advance_view,
   inspect_blame,
@@ -16,7 +17,7 @@ import {
   update_settings,
 } from "./pkg/gistcord_core";
 import wasmModule from "./pkg/gistcord_core_bg.wasm";
-import { PrincipalSchema } from "./domain";
+import { type ForkDepth, PrincipalSchema } from "./domain";
 
 export class WasmCoreError extends Data.TaggedError("WasmCoreError")<{
   readonly code: string;
@@ -44,6 +45,8 @@ export const CardRenderSchema = Schema.Struct({
   commitMessage: Schema.String,
   deadline: Schema.NullOr(Schema.Finite),
   isReadOnly: Schema.Boolean,
+  spoiler: Schema.Boolean,
+  editable: Schema.Boolean,
   allowedEditors: Schema.Array(PrincipalSchema),
   commitCount: Schema.Finite,
 });
@@ -59,6 +62,8 @@ export const HeadModalSchema = Schema.Struct({
   createdById: Schema.String,
   createdByName: Schema.String,
   deadline: Schema.NullOr(Schema.Finite),
+  spoiler: Schema.Boolean,
+  editable: Schema.Boolean,
   allowedEditors: Schema.Array(PrincipalSchema),
   defaultCommitMessage: Schema.String,
 });
@@ -318,6 +323,9 @@ const createGist = (req: {
   readonly timestamp: number;
   readonly deadline: Option.Option<number>;
   readonly allowedEditors: ReadonlyArray<{ readonly kind: "user" | "role"; readonly id: string }>;
+  readonly editable?: boolean;
+  readonly spoiler?: boolean;
+  readonly commitMessage?: Option.Option<string>;
 }): Effect.Effect<
   { readonly card: CardRender; readonly historyBytes: Uint8Array },
   WasmCoreError | WasmDecodeError
@@ -333,6 +341,43 @@ const createGist = (req: {
         timestamp: req.timestamp,
         deadline: Option.getOrNull(req.deadline),
         allowedEditors: req.allowedEditors,
+        editable: Option.getOrElse(Option.fromUndefinedOr(req.editable), () => true),
+        spoiler: Option.getOrElse(Option.fromUndefinedOr(req.spoiler), () => false),
+        commitMessage: Option.getOrNull(Option.flatten(Option.fromUndefinedOr(req.commitMessage))),
+      }),
+    ),
+  ).pipe(
+    Effect.flatMap(({ envelope, binary }) =>
+      envelope.kind === "card"
+        ? Effect.succeed({ card: envelope.card, historyBytes: binary })
+        : Effect.fail(new WasmDecodeError({ reason: `Unexpected kind: ${envelope.kind}` })),
+    ),
+  );
+
+const forkGist = (
+  historyBytes: Uint8Array,
+  req: {
+    readonly authorId: string;
+    readonly authorName: string;
+    readonly timestamp: number;
+    readonly depth: ForkDepth;
+    readonly titleOverride?: Option.Option<string>;
+    readonly targetVersion?: Option.Option<number>;
+  },
+): Effect.Effect<
+  { readonly card: CardRender; readonly historyBytes: Uint8Array },
+  WasmCoreError | WasmDecodeError
+> =>
+  invoke(() =>
+    fork_gist(
+      historyBytes,
+      JSON.stringify({
+        authorId: req.authorId,
+        authorName: req.authorName,
+        timestamp: req.timestamp,
+        depth: req.depth,
+        titleOverride: Option.getOrNull(Option.flatten(Option.fromUndefinedOr(req.titleOverride))),
+        targetVersion: Option.getOrNull(Option.flatten(Option.fromUndefinedOr(req.targetVersion))),
       }),
     ),
   ).pipe(
@@ -453,6 +498,7 @@ const updateSettings = (
     readonly deadline: Option.Option<number>;
     readonly allowedEditors: ReadonlyArray<{ readonly kind: "user" | "role"; readonly id: string }>;
     readonly nowUnix: number;
+    readonly editable?: Option.Option<boolean>;
   },
 ): Effect.Effect<
   { readonly card: CardRender; readonly historyBytes: Uint8Array },
@@ -467,6 +513,7 @@ const updateSettings = (
         deadline: Option.getOrNull(req.deadline),
         allowedEditors: req.allowedEditors,
         nowUnix: req.nowUnix,
+        editable: Option.getOrNull(Option.flatten(Option.fromUndefinedOr(req.editable))),
       }),
     ),
   ).pipe(
@@ -587,6 +634,7 @@ const inspectMetadata = (
 export const GistCore = {
   initWithModule,
   createGist,
+  forkGist,
   readHeadForModal,
   prepareDraft,
   readDraftForModal,

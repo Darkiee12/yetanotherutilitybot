@@ -59,9 +59,10 @@ impl Renderer {
     ) -> Result<CardRenderDto, CoreError> {
         let mut hex_buf = [0u8; COMMIT_HASH_HEX_LEN];
         let hash_str = head.hash.to_hex7_str(&mut hex_buf);
-        let is_read_only = metadata
+        let deadline_expired = metadata
             .deadline
             .is_some_and(|deadline| now_unix > deadline);
+        let is_read_only = !metadata.editable || deadline_expired;
 
         let mut header_text = String::with_capacity(256);
         let _ = writeln!(header_text, "**{}** (`{}`)", metadata.title, metadata.ext);
@@ -78,9 +79,18 @@ impl Renderer {
             } else {
                 let _ = write!(header_text, " · Locks <t:{deadline}:R>");
             }
+        } else if is_read_only {
+            header_text.push_str(" · Read-only");
+        }
+        if metadata.spoiler {
+            header_text.push_str(" · Spoiler");
         }
 
-        let body_text = Self::format_body(metadata.ext, head_content);
+        let body_text = if metadata.spoiler {
+            "||Spoiler gist — click **Reveal** to view content privately.||".to_owned()
+        } else {
+            Self::format_body(metadata.ext, head_content)
+        };
         let _ = DisplayBudget::check(&header_text, &body_text)?;
 
         Ok(CardRenderDto {
@@ -99,6 +109,8 @@ impl Renderer {
             commit_message: head.message.to_owned(),
             deadline: metadata.deadline,
             is_read_only,
+            editable: metadata.editable,
+            spoiler: metadata.spoiler,
             allowed_editors: metadata.allowed_editors.to_dtos(),
             commit_count,
         })
