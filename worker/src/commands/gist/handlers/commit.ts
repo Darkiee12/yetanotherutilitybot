@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
-import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { YaubEnv } from "@/context";
 import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "@/commands/gist/constants";
 import type { DraftHash } from "@/commands/gist/domain";
@@ -51,116 +51,112 @@ const formatCommitNoticeBody = (params: {
 };
 
 const handleCommitButton = (
-  ctx: FeatureDispatchContext,
   interaction: MessageComponentInteraction,
   originMsgId: string,
   expectedDraftHash: DraftHash,
-): Effect.Effect<FeatureResponse> => {
-  const transport = GistTransport.resolve(interaction, ctx.env.DISCORD_APPLICATION_ID);
+) =>
+  HandlerContext.withPatchOriginalError(
+    interaction,
+    Effect.gen(function* () {
+      const { env, fetcher } = yield* YaubEnv;
+      const transport = GistTransport.resolve(interaction, env.DISCORD_APPLICATION_ID);
+      const surface = yield* GistSurface.resolve(interaction);
+      const message = yield* HandlerContext.extractMessage(interaction);
 
-  return Effect.succeed(
-    HandlerContext.deferEphemeral(
-      ctx,
-      Effect.gen(function* () {
-        const surface = yield* GistSurface.resolve(interaction);
-        const message = yield* HandlerContext.extractMessage(interaction);
+      const draftAttOpt = DiscordClient.extractFileAttachment(
+        message,
+        GistConstants.DRAFT_FILENAME,
+      );
 
-        const draftAttOpt = DiscordClient.extractFileAttachment(
-          message,
-          GistConstants.DRAFT_FILENAME,
+      if (Option.isNone(draftAttOpt)) {
+        yield* HandlerContext.patchOriginalError(
+          interaction,
+          "Draft Expired",
+          "Could not find draft.gistcord on the ephemeral preview. Please open Update again.",
         );
 
-        if (Option.isNone(draftAttOpt)) {
-          yield* HandlerContext.patchOriginalError(
-            ctx,
-            "Draft Expired",
-            "Could not find draft.gistcord on the ephemeral preview. Please open Update again.",
-          );
+        return;
+      }
 
-          return;
-        }
+      const lockTransport = yield* GistTransport.$match(transport, {
+        BotChannel: ({ channelId }) => Effect.succeed(LockTransport.BotChannel({ channelId })),
+        WebhookAnchor: ({ applicationId }) =>
+          Effect.gen(function* () {
+            const { raw } = yield* HandlerContext.loadDraftFromMessage(message, fetcher);
+            const draftModal = yield* GistCore.readDraftForModal(raw);
 
-        const lockTransport = yield* GistTransport.$match(transport, {
-          BotChannel: ({ channelId }) => Effect.succeed(LockTransport.BotChannel({ channelId })),
-          WebhookAnchor: ({ applicationId }) =>
-            Effect.gen(function* () {
-              const { raw } = yield* HandlerContext.loadDraftFromMessage(message, ctx.fetcher);
-              const draftModal = yield* GistCore.readDraftForModal(raw);
+            return yield* Option.match(Option.fromUndefinedOr(draftModal.encryptedAnchor), {
+              onNone: () =>
+                Effect.fail(
+                  new InteractionContextError({
+                    reason:
+                      "This draft preview is missing its encrypted anchor. Please reopen Update on the gist.",
+                  }),
+                ),
+              onSome: (encryptedAnchor) =>
+                Effect.succeed(
+                  LockTransport.WebhookAnchor({
+                    applicationId,
+                    encryptedAnchor,
+                  }),
+                ),
+            });
+          }),
+      });
 
-              return yield* Option.match(Option.fromUndefinedOr(draftModal.encryptedAnchor), {
-                onNone: () =>
-                  Effect.fail(
-                    new InteractionContextError({
-                      reason:
-                        "This draft preview is missing its encrypted anchor. Please reopen Update on the gist.",
-                    }),
-                  ),
-                onSome: (encryptedAnchor) =>
-                  Effect.succeed(
-                    LockTransport.WebhookAnchor({
-                      applicationId,
-                      encryptedAnchor,
-                    }),
-                  ),
-              });
-            }),
-        });
+      const result = yield* GistLock.commit(env, {
+        transport: lockTransport,
+        originMsgId,
+        draftUrl: draftAttOpt.value.url,
+        draftAttachmentId: Option.getOrNull(draftAttOpt.value.attachmentId),
+        expectedDraftHash,
+        authorId: GistSurface.userId(surface),
+        authorName: GistSurface.username(surface),
+        memberRoleIds: GistSurface.memberRoleIds(surface),
+        memberIsModerator: GistSurface.isModerator(surface),
+        timestamp: HandlerContext.nowUnixSec(),
+      });
 
-        const result = yield* GistLock.commit(ctx.env, {
-          transport: lockTransport,
-          originMsgId,
-          draftUrl: draftAttOpt.value.url,
-          draftAttachmentId: Option.getOrNull(draftAttOpt.value.attachmentId),
-          expectedDraftHash,
-          authorId: GistSurface.userId(surface),
-          authorName: GistSurface.username(surface),
-          memberRoleIds: GistSurface.memberRoleIds(surface),
-          memberIsModerator: GistSurface.isModerator(surface),
-          timestamp: HandlerContext.nowUnixSec(),
-        });
-
-        yield* LockResponse.$match(result, {
-          Committed: ({ card, previousHash, previousVersion }) =>
-            HandlerContext.patchOriginalV2(
-              ctx,
-              GistPayloads.ephemeralNoticeComponents(
-                `Committed v${card.version}`,
-                formatCommitNoticeBody({
-                  title: card.title,
-                  previousHash,
-                  hash: card.hash,
-                  previousVersion,
-                  version: card.version,
-                  commitMessage: card.commitMessage,
-                  originUrl: buildOriginMessageUrl(interaction, originMsgId),
-                }),
-                GistConstants.ACCENT_PREVIEW,
-              ),
+      yield* LockResponse.$match(result, {
+        Committed: ({ card, previousHash, previousVersion }) =>
+          HandlerContext.patchOriginalV2(
+            interaction,
+            GistPayloads.ephemeralNoticeComponents(
+              `Committed v${card.version}`,
+              formatCommitNoticeBody({
+                title: card.title,
+                previousHash,
+                hash: card.hash,
+                previousVersion,
+                version: card.version,
+                commitMessage: card.commitMessage,
+                originUrl: buildOriginMessageUrl(interaction, originMsgId),
+              }),
+              GistConstants.ACCENT_PREVIEW,
             ),
-          StaleConflict: ({ conflict }) =>
-            HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
-          AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
-            HandlerContext.patchOriginalV1(
-              ctx,
-              GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
+          ),
+        StaleConflict: ({ conflict }) =>
+          HandlerContext.patchOriginalV1(interaction, GistPayloads.staleConflictV1(conflict)),
+        AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
+          HandlerContext.patchOriginalV1(
+            interaction,
+            GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
+          ),
+        SettingsUpdated: ({ card }) =>
+          HandlerContext.patchOriginalV2(
+            interaction,
+            GistPayloads.ephemeralNoticeComponents(
+              "Updated",
+              `Updated **${card.title}**.`,
+              GistConstants.ACCENT_PREVIEW,
             ),
-          SettingsUpdated: ({ card }) =>
-            HandlerContext.patchOriginalV2(
-              ctx,
-              GistPayloads.ephemeralNoticeComponents(
-                "Updated",
-                `Updated **${card.title}**.`,
-                GistConstants.ACCENT_PREVIEW,
-              ),
-            ),
-          Rejected: ({ message: reason }) =>
-            HandlerContext.patchOriginalError(ctx, "Commit Rejected", reason),
-        });
-      }),
-      "Commit Failed",
-    ),
+          ),
+        Rejected: ({ message: reason }) =>
+          HandlerContext.patchOriginalError(interaction, "Commit Rejected", reason),
+      });
+    }),
+    "Commit Failed",
   );
-};
 
 export const CommitHandlers = {
   handleCommitButton,

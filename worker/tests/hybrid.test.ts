@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Effect, Option, Predicate, Schema } from "effect";
+import { WorkerHandler } from "conducord";
+import { Effect, Layer, Option, Predicate, Schema } from "effect";
 import { ApplicationIntegrationType } from "effecord/model/application";
 import { Interaction, InteractionContextType } from "effecord/model/interaction";
 import { GistConstants } from "@/commands/gist/constants";
@@ -11,8 +12,8 @@ import { GistSurface } from "@/commands/gist/surface";
 import { GistTransport } from "@/commands/gist/transport";
 import { GistCore } from "@/commands/gist/wasm";
 import type { WorkerEnv } from "@/env";
-import { botRegistry } from "@/index";
-import { BotRouter } from "@/router";
+import { YaubEnv } from "@/context";
+import { yaubApp } from "@/index";
 import { AnchorToken } from "@/shared/anchor";
 import { DiscordConstants } from "@/shared/constants";
 import { Gzip } from "@/shared/gzip";
@@ -422,19 +423,17 @@ const createHybridHarness = async () => {
 
     const pending: Array<Promise<unknown>> = [];
 
-    const res = await Effect.runPromise(
-      BotRouter.handleRequest(
-        botRegistry,
-        req,
-        env,
-        {
-          waitUntil: (p) => {
-            pending.push(p);
-          },
-        },
-        mockFetch,
-      ),
-    );
+    const worker = WorkerHandler.make(yaubApp, {
+      publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
+      requestLayer: (_r: Request, e: WorkerEnv) =>
+        Layer.succeed(YaubEnv, { env: e, fetcher: mockFetch }),
+    });
+
+    const res = await worker.fetch(req, env, {
+      waitUntil: (p) => {
+        pending.push(p);
+      },
+    });
 
     await Promise.all(pending);
 
@@ -504,7 +503,7 @@ const createHybridHarness = async () => {
 
 describe("Hybrid Guild + User-Install architecture", () => {
   test("declares hybrid integrationTypes [0, 1] and contexts [0, 1, 2] on GistFeature in registry", () => {
-    const commands = botRegistry.allCommandDefinitions;
+    const commands = yaubApp.registry.toApplicationCommands();
     const gistCmd = commands.find((cmd) => cmd.name === "gist");
     expect(gistCmd?.name).toBe("gist");
     expect(gistCmd?.integrationTypes).toEqual([
@@ -1032,6 +1031,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       application_id: h.env.DISCORD_APPLICATION_ID,
       type: 5,
       token: "tok-dm-upd-submit",
+      message: h.buildDiscordMessageJson(publicMsg),
       version: 1,
       channel_id: "200",
       context: 2,
@@ -1353,6 +1353,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       application_id: h.env.DISCORD_APPLICATION_ID,
       type: 5,
       token: "tok-anchor-a",
+      message: h.buildDiscordMessageJson(publicMsg),
       version: 1,
       channel_id: "200",
       context: 2,
@@ -1380,6 +1381,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       application_id: h.env.DISCORD_APPLICATION_ID,
       type: 5,
       token: "tok-anchor-b",
+      message: h.buildDiscordMessageJson(publicMsg),
       version: 1,
       channel_id: "200",
       context: 2,
@@ -1407,6 +1409,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       application_id: h.env.DISCORD_APPLICATION_ID,
       type: 5,
       token: "tok-anchor-expired",
+      message: h.buildDiscordMessageJson(publicMsg),
       version: 1,
       channel_id: "200",
       context: 2,
@@ -1582,6 +1585,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       application_id: h.env.DISCORD_APPLICATION_ID,
       type: 5,
       token: "tok-exp-anchor",
+      message: h.buildDiscordMessageJson(expMsg),
       version: 1,
       channel_id: "200",
       context: 2,
@@ -1808,7 +1812,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
     const lazyPatchJson = JSON.stringify(lazyPatch.payload);
     expect(lazyPatchJson).toContain(" · Read-only");
     expect(lazyPatchJson).toContain(
-      '"label":"Update","disabled":true,"type":2,"style":1,"custom_id":"gist:upd"',
+      `"label":"Update","disabled":true,"type":2,"style":1,"custom_id":"${CustomId.encodeUpdateButton()}"`,
     );
 
     const lazyFollowup = requireOption(
@@ -1832,6 +1836,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       application_id: h.env.DISCORD_APPLICATION_ID,
       type: 5,
       token: "tok-unlock-setting",
+      message: h.buildDiscordMessageJson(liveAfterFlip),
       version: 1,
       channel_id: "200",
       context: 2,
@@ -1867,7 +1872,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
     const unlockJson = JSON.stringify(unlockPatch.payload);
     expect(unlockJson).not.toContain("Read-only");
     expect(unlockJson).toContain(
-      '"label":"Update","disabled":false,"type":2,"style":1,"custom_id":"gist:upd"',
+      `"label":"Update","disabled":false,"type":2,"style":1,"custom_id":"${CustomId.encodeUpdateButton()}"`,
     );
 
     await h.dispatch({

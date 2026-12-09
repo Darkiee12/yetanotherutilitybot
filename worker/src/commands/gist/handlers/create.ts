@@ -1,3 +1,4 @@
+import { InitialResponder } from "conducord";
 import { Array as Arr, Effect, Option, Schema } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
@@ -6,7 +7,7 @@ import type {
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
 import type { Message } from "effecord/model/message";
-import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { YaubEnv } from "@/context";
 import { AttachmentCache } from "@/shared/cache";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
@@ -58,203 +59,181 @@ const loadInitStateFromMessage = (message: Message, fetcher?: typeof fetch) =>
       ),
   });
 
-const handleNewCommand = (
-  interaction: ApplicationCommandInteraction,
-): Effect.Effect<FeatureResponse> =>
+const handleNewCommand = (interaction: ApplicationCommandInteraction) =>
   Effect.gen(function* () {
+    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
     const upload = yield* encodeInitUpload(INITIAL_DRAFT_STATE);
 
-    return FeatureResponse.Multipart({
-      body: GistPayloads.initCardReplyBody(INITIAL_DRAFT_STATE),
+    yield* responder.reply({
+      components: GistPayloads.initCardComponents(INITIAL_DRAFT_STATE),
+      componentsV2: true,
+      ephemeral: true,
       files: [upload],
     });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(
-        HandlerContext.immediateEphemeralError(
-          "Cannot Create Gist",
-          HandlerContext.formatErrorMessage(err),
-        ),
+      HandlerContext.replyEphemeralError(
+        "Cannot Create Gist",
+        HandlerContext.formatErrorMessage(err),
       ),
     ),
   );
 
-const handleInitEditButton = (
-  ctx: FeatureDispatchContext,
-  interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
+const handleInitEditButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
+    const { fetcher } = yield* YaubEnv;
+    const responder = yield* InitialResponder;
     const message = yield* HandlerContext.extractMessage(interaction);
-    const state = yield* loadInitStateFromMessage(message, ctx.fetcher);
+    const state = yield* loadInitStateFromMessage(message, fetcher);
 
-    return FeatureResponse.Json({
-      body: GistPayloads.initEditModal(state),
-    });
+    yield* responder.modal(GistPayloads.initEditModal(state));
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(
-        HandlerContext.immediateEphemeralError(
-          "Cannot Edit Draft",
-          HandlerContext.formatErrorMessage(err),
-        ),
+      HandlerContext.replyEphemeralError(
+        "Cannot Edit Draft",
+        HandlerContext.formatErrorMessage(err),
       ),
     ),
   );
 
-const handleInitEditModalSubmit = (
-  ctx: FeatureDispatchContext,
-  interaction: ModalSubmitInteraction,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
-    HandlerContext.deferUpdate(
-      ctx,
-      Effect.gen(function* () {
-        const message = yield* HandlerContext.extractMessage(interaction);
-        const current = yield* loadInitStateFromMessage(message, ctx.fetcher);
+const handleInitEditModalSubmit = (interaction: ModalSubmitInteraction) =>
+  HandlerContext.withPatchOriginalError(
+    interaction,
+    Effect.gen(function* () {
+      const { fetcher } = yield* YaubEnv;
+      const message = yield* HandlerContext.extractMessage(interaction);
+      const current = yield* loadInitStateFromMessage(message, fetcher);
 
-        const fields = ModalFields.from(interaction);
+      const fields = ModalFields.from(interaction);
 
-        const content = Option.getOrElse(
-          fields.getText(GistConstants.MODAL_FIELD_CONTENT),
-          () => "",
-        );
+      const content = Option.getOrElse(fields.getText(GistConstants.MODAL_FIELD_CONTENT), () => "");
 
-        const commitMessage = fields.getText(GistConstants.MODAL_FIELD_MESSAGE).pipe(
-          Option.map((s) => s.trim()),
-          Option.filter((s) => s.length > 0),
-        );
+      const commitMessage = fields.getText(GistConstants.MODAL_FIELD_MESSAGE).pipe(
+        Option.map((s) => s.trim()),
+        Option.filter((s) => s.length > 0),
+      );
 
-        const nextState: InitDraftState = {
-          ...current,
-          content,
-          commitMessage: Option.getOrNull(commitMessage),
-        };
+      const nextState: InitDraftState = {
+        ...current,
+        content,
+        commitMessage: Option.getOrNull(commitMessage),
+      };
 
-        const upload = yield* encodeInitUpload(nextState);
+      const upload = yield* encodeInitUpload(nextState);
 
-        yield* HandlerContext.patchOriginalV2(
-          ctx,
-          GistPayloads.initCardComponents(nextState),
-          [upload],
-          true,
-        );
-      }),
-      "Could Not Update Draft",
-    ),
+      yield* HandlerContext.patchOriginalV2(
+        interaction,
+        GistPayloads.initCardComponents(nextState),
+        [upload],
+        true,
+      );
+    }),
+    "Could Not Update Draft",
   );
 
-const handleInitSettingButton = (
-  ctx: FeatureDispatchContext,
-  interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
+const handleInitSettingButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
+    const { fetcher } = yield* YaubEnv;
+    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     const message = yield* HandlerContext.extractMessage(interaction);
-    const state = yield* loadInitStateFromMessage(message, ctx.fetcher);
+    const state = yield* loadInitStateFromMessage(message, fetcher);
 
-    return FeatureResponse.Json({
-      body: GistPayloads.initSettingsModal(state, surface),
-    });
+    yield* responder.modal(GistPayloads.initSettingsModal(state, surface));
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(
-        HandlerContext.immediateEphemeralError(
-          "Cannot Open Settings",
-          HandlerContext.formatErrorMessage(err),
-        ),
+      HandlerContext.replyEphemeralError(
+        "Cannot Open Settings",
+        HandlerContext.formatErrorMessage(err),
       ),
     ),
   );
 
-const handleInitSettingModalSubmit = (
-  ctx: FeatureDispatchContext,
-  interaction: ModalSubmitInteraction,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
-    HandlerContext.deferUpdate(
-      ctx,
-      Effect.gen(function* () {
-        const surface = yield* GistSurface.resolve(interaction);
-        const message = yield* HandlerContext.extractMessage(interaction);
-        const current = yield* loadInitStateFromMessage(message, ctx.fetcher);
+const handleInitSettingModalSubmit = (interaction: ModalSubmitInteraction) =>
+  HandlerContext.withPatchOriginalError(
+    interaction,
+    Effect.gen(function* () {
+      const { fetcher } = yield* YaubEnv;
+      const surface = yield* GistSurface.resolve(interaction);
+      const message = yield* HandlerContext.extractMessage(interaction);
+      const current = yield* loadInitStateFromMessage(message, fetcher);
 
-        const fields = ModalFields.from(interaction);
+      const fields = ModalFields.from(interaction);
 
-        const title = fields.getText(GistConstants.MODAL_FIELD_TITLE).pipe(
-          Option.map((s) => s.trim()),
-          Option.filter((s) => s.length > 0),
-          Option.getOrElse(() => current.title),
-        );
+      const title = fields.getText(GistConstants.MODAL_FIELD_TITLE).pipe(
+        Option.map((s) => s.trim()),
+        Option.filter((s) => s.length > 0),
+        Option.getOrElse(() => current.title),
+      );
 
-        const ext = fields.getText(GistConstants.MODAL_FIELD_EXT).pipe(
-          Option.map((s) => s.trim()),
-          Option.filter((s) => s.length > 0),
-        );
+      const ext = fields.getText(GistConstants.MODAL_FIELD_EXT).pipe(
+        Option.map((s) => s.trim()),
+        Option.filter((s) => s.length > 0),
+      );
 
-        const deadlineChoice = fields.getStringSelect(GistConstants.MODAL_FIELD_DEADLINE).pipe(
-          Option.flatMap((values) => Option.fromUndefinedOr(values[0])),
-          Option.orElse(() => Option.fromNullishOr(current.deadlineChoice)),
-        );
+      const deadlineChoice = fields.getStringSelect(GistConstants.MODAL_FIELD_DEADLINE).pipe(
+        Option.flatMap((values) => Option.fromUndefinedOr(values[0])),
+        Option.orElse(() => Option.fromNullishOr(current.deadlineChoice)),
+      );
 
-        const creatorId = GistSurface.userId(surface);
+      const creatorId = GistSurface.userId(surface);
 
-        const allowedEditors = GistSurface.$match(surface, {
-          Guild: () => {
-            const selectedEditors = Option.getOrElse(
-              fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
-              () => [],
-            );
+      const allowedEditors = GistSurface.$match(surface, {
+        Guild: () => {
+          const selectedEditors = Option.getOrElse(
+            fields.getMentionables(GistConstants.MODAL_FIELD_EDITORS),
+            () => [],
+          );
 
-            return GistAuth.resolveMentionables(
-              selectedEditors,
-              Option.fromUndefinedOr(interaction.data.resolved),
-            );
-          },
-          DirectMessage: () => {
-            const dmChoice = fields
-              .getStringSelect(GistConstants.MODAL_FIELD_EDITORS)
-              .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
+          return GistAuth.resolveMentionables(
+            selectedEditors,
+            Option.fromUndefinedOr(interaction.data.resolved),
+          );
+        },
+        DirectMessage: () => {
+          const dmChoice = fields
+            .getStringSelect(GistConstants.MODAL_FIELD_EDITORS)
+            .pipe(Option.flatMap((values) => Option.fromUndefinedOr(values[0])));
 
-            return GistSurface.resolveDmEditors(dmChoice, creatorId);
-          },
-        });
+          return GistSurface.resolveDmEditors(dmChoice, creatorId);
+        },
+      });
 
-        const policyValues = fields.getCheckboxGroup(GistConstants.MODAL_FIELD_POLICY);
+      const policyValues = fields.getCheckboxGroup(GistConstants.MODAL_FIELD_POLICY);
 
-        const editable = Option.match(policyValues, {
-          onNone: () => current.editable,
-          onSome: (vals) => Arr.contains(vals, GistConstants.POLICY_EDITABLE),
-        });
+      const editable = Option.match(policyValues, {
+        onNone: () => current.editable,
+        onSome: (vals) => Arr.contains(vals, GistConstants.POLICY_EDITABLE),
+      });
 
-        const spoiler = Option.match(policyValues, {
-          onNone: () => current.spoiler,
-          onSome: (vals) => Arr.contains(vals, GistConstants.POLICY_SPOILER),
-        });
+      const spoiler = Option.match(policyValues, {
+        onNone: () => current.spoiler,
+        onSome: (vals) => Arr.contains(vals, GistConstants.POLICY_SPOILER),
+      });
 
-        const nextState: InitDraftState = {
-          ...current,
-          title,
-          ext: Option.getOrNull(ext),
-          deadlineChoice: Option.getOrNull(deadlineChoice),
-          allowedEditors,
-          editable,
-          spoiler,
-        };
+      const nextState: InitDraftState = {
+        ...current,
+        title,
+        ext: Option.getOrNull(ext),
+        deadlineChoice: Option.getOrNull(deadlineChoice),
+        allowedEditors,
+        editable,
+        spoiler,
+      };
 
-        const upload = yield* encodeInitUpload(nextState);
+      const upload = yield* encodeInitUpload(nextState);
 
-        yield* HandlerContext.patchOriginalV2(
-          ctx,
-          GistPayloads.initCardComponents(nextState),
-          [upload],
-          true,
-        );
-      }),
-      "Could Not Update Settings",
-    ),
+      yield* HandlerContext.patchOriginalV2(
+        interaction,
+        GistPayloads.initCardComponents(nextState),
+        [upload],
+        true,
+      );
+    }),
+    "Could Not Update Settings",
   );
 
 interface InitialDiffResult {
@@ -277,76 +256,73 @@ const buildInitialDiffText = (title: string, ext: string, content: string): Init
   return { diffText: header.join("\n"), added };
 };
 
-const handleInitDiffButton = (
-  ctx: FeatureDispatchContext,
-  interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
-    HandlerContext.deferEphemeral(
-      ctx,
-      Effect.gen(function* () {
-        const message = yield* HandlerContext.extractMessage(interaction);
-        const state = yield* loadInitStateFromMessage(message, ctx.fetcher);
+const handleInitDiffButton = (interaction: MessageComponentInteraction) =>
+  HandlerContext.withPatchOriginalError(
+    interaction,
+    Effect.gen(function* () {
+      const { fetcher } = yield* YaubEnv;
+      const message = yield* HandlerContext.extractMessage(interaction);
+      const state = yield* loadInitStateFromMessage(message, fetcher);
 
-        if (state.content.length === 0) {
-          yield* HandlerContext.patchOriginalError(
-            ctx,
-            "No Content Yet",
-            "Click **Edit** to add content before viewing the diff.",
-          );
-
-          return;
-        }
-
-        const extLabel = Option.fromNullishOr(state.ext).pipe(
-          Option.map((s) => s.trim()),
-          Option.filter((s) => s.length > 0),
-          Option.getOrElse(() => GistConstants.DEFAULT_EXT),
+      if (state.content.length === 0) {
+        yield* HandlerContext.patchOriginalError(
+          interaction,
+          "No Content Yet",
+          "Click **Edit** to add content before viewing the diff.",
         );
 
-        const { diffText, added } = buildInitialDiffText(state.title, extLabel, state.content);
+        return;
+      }
 
-        if (diffText.length <= GistConstants.INLINE_EPHEMERAL_CAP) {
-          yield* HandlerContext.patchOriginalV2(
-            ctx,
-            GistPayloads.ephemeralNoticeComponents(
-              `Initial Diff — ${state.title}.${extLabel} (\`+${added} -0\`)`,
-              GistPayloads.wrapCodeblock("diff", diffText),
-              GistConstants.ACCENT_INFO,
-            ),
-          );
-        } else {
-          yield* HandlerContext.patchOriginalV1(
-            ctx,
-            GistPayloads.overflowV1({
-              title: `Initial Diff — ${state.title}.${extLabel} (+${added} -0)`,
-              summary: `Diff exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full diff attached.`,
-              filename: `${state.title}.diff`,
-              text: diffText,
-            }),
-          );
-        }
-      }),
-      "Diff Inspection Failed",
-    ),
+      const extLabel = Option.fromNullishOr(state.ext).pipe(
+        Option.map((s) => s.trim()),
+        Option.filter((s) => s.length > 0),
+        Option.getOrElse(() => GistConstants.DEFAULT_EXT),
+      );
+
+      const { diffText, added } = buildInitialDiffText(state.title, extLabel, state.content);
+
+      if (diffText.length <= GistConstants.INLINE_EPHEMERAL_CAP) {
+        yield* HandlerContext.patchOriginalV2(
+          interaction,
+          GistPayloads.ephemeralNoticeComponents(
+            `Initial Diff — ${state.title}.${extLabel} (\`+${added} -0\`)`,
+            GistPayloads.wrapCodeblock("diff", diffText),
+            GistConstants.ACCENT_INFO,
+          ),
+        );
+      } else {
+        yield* HandlerContext.patchOriginalV1(
+          interaction,
+          GistPayloads.overflowV1({
+            title: `Initial Diff — ${state.title}.${extLabel} (+${added} -0)`,
+            summary: `Diff exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full diff attached.`,
+            filename: `${state.title}.diff`,
+            text: diffText,
+          }),
+        );
+      }
+    }),
+    "Diff Inspection Failed",
   );
 
-const handleInitCommitButton = (
-  ctx: FeatureDispatchContext,
-  interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
+const handleInitCommitButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
+    const { fetcher } = yield* YaubEnv;
+    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
     const message = yield* HandlerContext.extractMessage(interaction);
-    const state = yield* loadInitStateFromMessage(message, ctx.fetcher);
+    const state = yield* loadInitStateFromMessage(message, fetcher);
 
     if (state.content.length === 0) {
-      return HandlerContext.immediateEphemeralError(
+      yield* HandlerContext.replyEphemeralError(
         "Nothing to Commit",
         "Click **Edit** to add content before committing.",
       );
+
+      return;
     }
 
     const now = HandlerContext.nowUnixSec();
@@ -374,26 +350,23 @@ const handleInitCommitButton = (
     const compressed = yield* Gzip.compress(created.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    return FeatureResponse.Multipart({
-      body: GistPayloads.publicCardReplyBody(created.card),
+    yield* responder.reply({
+      components: [GistPayloads.publicCard(created.card)],
+      componentsV2: true,
       files: [upload],
     });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(
-        HandlerContext.immediateEphemeralError(
-          "Could Not Commit Gist",
-          HandlerContext.formatErrorMessage(err),
-        ),
+      HandlerContext.replyEphemeralError(
+        "Could Not Commit Gist",
+        HandlerContext.formatErrorMessage(err),
       ),
     ),
   );
 
-const handleNewModalSubmit = (
-  _ctx: FeatureDispatchContext,
-  interaction: ModalSubmitInteraction,
-): Effect.Effect<FeatureResponse> =>
+const handleNewModalSubmit = (interaction: ModalSubmitInteraction) =>
   Effect.gen(function* () {
+    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
@@ -451,17 +424,16 @@ const handleNewModalSubmit = (
     const compressed = yield* Gzip.compress(created.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    return FeatureResponse.Multipart({
-      body: GistPayloads.publicCardReplyBody(created.card),
+    yield* responder.reply({
+      components: [GistPayloads.publicCard(created.card)],
+      componentsV2: true,
       files: [upload],
     });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(
-        HandlerContext.immediateEphemeralError(
-          "Could Not Create Gist",
-          HandlerContext.formatErrorMessage(err),
-        ),
+      HandlerContext.replyEphemeralError(
+        "Could Not Create Gist",
+        HandlerContext.formatErrorMessage(err),
       ),
     ),
   );

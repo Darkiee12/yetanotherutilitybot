@@ -1,10 +1,11 @@
+import { InitialResponder } from "conducord";
 import { Array as Arr, Effect, Option, Predicate } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
   MessageComponentInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { YaubEnv } from "@/context";
 import { AnchorToken } from "@/shared/anchor";
 import { GistConstants } from "@/commands/gist/constants";
 import { GistAuth } from "@/commands/gist/domain";
@@ -15,28 +16,25 @@ import { GistTransport, LockTransport } from "@/commands/gist/transport";
 import { GistCore } from "@/commands/gist/wasm";
 import { HandlerContext } from "./context";
 
-const handleSettingButton = (
-  ctx: FeatureDispatchContext,
-  interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
+const handleSettingButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
+    const { fetcher } = yield* YaubEnv;
+    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     const message = yield* HandlerContext.extractMessage(interaction);
-    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
+    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
     const head = yield* GistCore.readHeadForModal(raw);
 
     yield* GistSurface.canManageSettings(surface, head.createdById);
 
-    return FeatureResponse.Json({
-      body: GistPayloads.settingsModal(String(message.id), head, surface),
-    });
+    yield* responder.modal(GistPayloads.settingsModal(String(message.id), head, surface));
   }).pipe(
     Effect.catch((err) => {
       const msg = Predicate.hasProperty(err, "reason")
         ? String(err.reason)
         : HandlerContext.formatErrorMessage(err);
 
-      return Effect.succeed(HandlerContext.immediateEphemeralError("Cannot Open Settings", msg));
+      return HandlerContext.replyEphemeralError("Cannot Open Settings", msg);
     }),
   );
 
@@ -83,23 +81,20 @@ const parseSettingsModalInputs = (interaction: ModalSubmitInteraction, surface: 
   return { title, ext, deadlineChoice, allowedEditors, editable, actorId } as const;
 };
 
-const handleSettingModalSubmit = (
-  ctx: FeatureDispatchContext,
-  interaction: ModalSubmitInteraction,
-  originMsgId: string,
-): Effect.Effect<FeatureResponse> => {
-  const transport = GistTransport.resolve(interaction, ctx.env.DISCORD_APPLICATION_ID);
+const handleSettingModalSubmit = (interaction: ModalSubmitInteraction, originMsgId: string) =>
+  Effect.gen(function* () {
+    const { env } = yield* YaubEnv;
+    const transport = GistTransport.resolve(interaction, env.DISCORD_APPLICATION_ID);
 
-  return Effect.succeed(
-    GistTransport.$match(transport, {
+    yield* GistTransport.$match(transport, {
       BotChannel: ({ channelId }) =>
-        HandlerContext.deferEphemeral(
-          ctx,
+        HandlerContext.withPatchOriginalError(
+          interaction,
           Effect.gen(function* () {
             const surface = yield* GistSurface.resolve(interaction);
             const parsed = parseSettingsModalInputs(interaction, surface);
 
-            const result = yield* GistLock.updateSettings(ctx.env, {
+            const result = yield* GistLock.updateSettings(env, {
               transport: LockTransport.BotChannel({ channelId }),
               originMsgId,
               actorId: parsed.actorId,
@@ -115,7 +110,7 @@ const handleSettingModalSubmit = (
             yield* LockResponse.$match(result, {
               SettingsUpdated: ({ card }) =>
                 HandlerContext.patchOriginalV2(
-                  ctx,
+                  interaction,
                   GistPayloads.ephemeralNoticeComponents(
                     "Settings Updated",
                     `Updated settings for **${card.title}** (\`${card.ext}\`).`,
@@ -124,7 +119,7 @@ const handleSettingModalSubmit = (
                 ),
               Committed: ({ card }) =>
                 HandlerContext.patchOriginalV2(
-                  ctx,
+                  interaction,
                   GistPayloads.ephemeralNoticeComponents(
                     "Updated",
                     `Updated **${card.title}**.`,
@@ -132,33 +127,33 @@ const handleSettingModalSubmit = (
                   ),
                 ),
               StaleConflict: ({ conflict }) =>
-                HandlerContext.patchOriginalV1(ctx, GistPayloads.staleConflictV1(conflict)),
+                HandlerContext.patchOriginalV1(interaction, GistPayloads.staleConflictV1(conflict)),
               AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
                 HandlerContext.patchOriginalV1(
-                  ctx,
+                  interaction,
                   GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
                 ),
               Rejected: ({ message: reason }) =>
-                HandlerContext.patchOriginalError(ctx, "Settings Rejected", reason),
+                HandlerContext.patchOriginalError(interaction, "Settings Rejected", reason),
             });
           }),
           "Settings Update Failed",
         ),
       WebhookAnchor: ({ applicationId, rawToken }) =>
-        HandlerContext.deferUpdateWithFollowup(
-          ctx,
+        HandlerContext.withFollowupError(
+          interaction,
           Effect.gen(function* () {
             const surface = yield* GistSurface.resolve(interaction);
             const parsed = parseSettingsModalInputs(interaction, surface);
 
             const encryptedAnchor = yield* AnchorToken.encrypt({
-              secret: ctx.env.ANCHOR_TOKEN_SECRET,
+              secret: env.ANCHOR_TOKEN_SECRET,
               token: rawToken,
               originMsgId,
               authorId: parsed.actorId,
             });
 
-            const result = yield* GistLock.updateSettings(ctx.env, {
+            const result = yield* GistLock.updateSettings(env, {
               transport: LockTransport.WebhookAnchor({
                 applicationId,
                 encryptedAnchor: Array.from(encryptedAnchor),
@@ -177,7 +172,7 @@ const handleSettingModalSubmit = (
             yield* LockResponse.$match(result, {
               SettingsUpdated: ({ card }) =>
                 HandlerContext.sendFollowupV2(
-                  ctx,
+                  interaction,
                   GistPayloads.ephemeralNoticeComponents(
                     "Settings Updated",
                     `Updated settings for **${card.title}** (\`${card.ext}\`).`,
@@ -186,7 +181,7 @@ const handleSettingModalSubmit = (
                 ),
               Committed: ({ card }) =>
                 HandlerContext.sendFollowupV2(
-                  ctx,
+                  interaction,
                   GistPayloads.ephemeralNoticeComponents(
                     "Updated",
                     `Updated **${card.title}**.`,
@@ -194,21 +189,20 @@ const handleSettingModalSubmit = (
                   ),
                 ),
               StaleConflict: ({ conflict }) =>
-                HandlerContext.sendFollowupV1(ctx, GistPayloads.staleConflictV1(conflict)),
+                HandlerContext.sendFollowupV1(interaction, GistPayloads.staleConflictV1(conflict)),
               AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
                 HandlerContext.sendFollowupV1(
-                  ctx,
+                  interaction,
                   GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
                 ),
               Rejected: ({ message: reason }) =>
-                HandlerContext.sendFollowupError(ctx, "Settings Rejected", reason),
+                HandlerContext.sendFollowupError(interaction, "Settings Rejected", reason),
             });
           }),
           "Settings Update Failed",
         ),
-    }),
-  );
-};
+    });
+  });
 
 export const SettingsHandlers = {
   handleSettingButton,

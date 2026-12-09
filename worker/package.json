@@ -1,22 +1,23 @@
 {
   "name": "yaub-worker",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build:wasm": "bash ../scripts/build-wasm.sh",
     "dev": "bun --env-file=.dev.vars run register && wrangler dev",
     "deploy": "bun --env-file=.dev.vars run register && wrangler deploy",
-    "typecheck": "effect-tsgo tsc -p tsconfig.json --noEmit",
-    "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.ts src tests",
-    "test": "bun test",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint --type-aware -c oxlint.config.ts src tests",
+    "test": "bun test tests/",
     "register": "bun run scripts/register-commands.ts",
     "deploy:dry": "wrangler deploy --dry-run",
-    "fmt": "oxfmt",
-    "fmt:check": "oxfmt --check"
+    "fmt": "oxfmt src tests scripts",
+    "fmt:check": "oxfmt --check src tests scripts"
   },
   "dependencies": {
-    "effecord": "github:Darkiee12/Effecord#26d9e6b769e1882ee1365fbb3b91c10541431714",
+    "conducord": "github:Darkiee12/conducord#36b97d0",
+    "effecord": "github:Darkiee12/effecord#main",
     "effect": "^4.2.0"
   },
   "devDependencies": {

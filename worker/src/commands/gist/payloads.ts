@@ -1,6 +1,5 @@
 import { Array as Arr, Match, Option, Result, Schema } from "effect";
 import { Components, EmbedBuilder, ModalBuilder } from "effecord/builders";
-import { InteractionResponse } from "effecord/interactions";
 import {
   type ContainerChildComponent,
   type Embed,
@@ -11,7 +10,6 @@ import {
 import { RoleId } from "effecord/model/role";
 import { UserId } from "effecord/model/user";
 import type {
-  CreateInteractionResponseBody,
   EditMessageBody,
   EditWebhookMessageBody,
   ExecuteWebhookBody,
@@ -195,13 +193,6 @@ const publicCard = (card: CardRender): MessageComponent => {
   );
 };
 
-const publicCardReplyBody = (card: CardRender): CreateInteractionResponseBody =>
-  InteractionResponse.reply({
-    components: [publicCard(card)],
-    componentsV2: true,
-    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-  });
-
 const publicCardPatchBody = (card: CardRender): EditMessageBody => ({
   components: [publicCard(card)],
   flags: DiscordConstants.FLAG_COMPONENTS_V2,
@@ -315,14 +306,7 @@ const initCardComponents = (state: InitDraftState): ReadonlyArray<MessageCompone
   ];
 };
 
-const initCardReplyBody = (state: InitDraftState): CreateInteractionResponseBody =>
-  InteractionResponse.ephemeral({
-    components: initCardComponents(state),
-    componentsV2: true,
-    allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-  });
-
-const initEditModal = (state: InitDraftState): CreateInteractionResponseBody => {
+const initEditModal = (state: InitDraftState): ModalBuilder => {
   const extLabel = Option.fromNullishOr(state.ext).pipe(
     Option.map((s) => s.trim()),
     Option.filter((s) => s.length > 0),
@@ -380,13 +364,10 @@ const initEditModal = (state: InitDraftState): CreateInteractionResponseBody => 
       component: messageInput,
     });
 
-  return InteractionResponse.modal(modal);
+  return modal;
 };
 
-const initSettingsModal = (
-  state: InitDraftState,
-  surface: GistSurface,
-): CreateInteractionResponseBody => {
+const initSettingsModal = (state: InitDraftState, surface: GistSurface): ModalBuilder => {
   const editorsSlot = GistSurface.$match(surface, {
     Guild: () => {
       const defaultValues = Arr.map(state.allowedEditors, toSelectDefaultValue);
@@ -501,10 +482,10 @@ const initSettingsModal = (
       }),
     });
 
-  return InteractionResponse.modal(modal);
+  return modal;
 };
 
-const newModal = (surface: GistSurface): CreateInteractionResponseBody => {
+const newModal = (surface: GistSurface): ModalBuilder => {
   const editorsSlot = GistSurface.$match(surface, {
     Guild: () => ({
       label: "Allowed Editors",
@@ -571,7 +552,7 @@ const newModal = (surface: GistSurface): CreateInteractionResponseBody => {
       }),
     });
 
-  return InteractionResponse.modal(modal);
+  return modal;
 };
 
 const updateModal = (params: {
@@ -581,7 +562,7 @@ const updateModal = (params: {
   readonly content: string;
   readonly defaultMessage: string;
   readonly isEditAgain?: boolean;
-}): CreateInteractionResponseBody => {
+}): ModalBuilder => {
   const modalTitle = `Update ${params.title}`.slice(0, 45);
 
   const customId =
@@ -612,14 +593,14 @@ const updateModal = (params: {
       }),
     });
 
-  return InteractionResponse.modal(modal);
+  return modal;
 };
 
 const settingsModal = (
   originMsgId: string,
   head: HeadModal,
   surface: GistSurface,
-): CreateInteractionResponseBody => {
+): ModalBuilder => {
   const editorsSlot = GistSurface.$match(surface, {
     Guild: () => {
       const defaultValues = Arr.map(head.allowedEditors, toSelectDefaultValue);
@@ -711,7 +692,7 @@ const settingsModal = (
       }),
     });
 
-  return InteractionResponse.modal(modal);
+  return modal;
 };
 
 const draftPreviewComponents = (
@@ -1109,12 +1090,10 @@ const followupV1Body = (embeds: ReadonlyArray<Embed>): ExecuteWebhookBody => ({
 
 export const GistPayloads = {
   publicCard,
-  publicCardReplyBody,
   publicCardPatchBody,
   publicCardWebhookPatchBody,
   publicCardInPlacePatchBody,
   initCardComponents,
-  initCardReplyBody,
   initEditModal,
   initSettingsModal,
   newModal,

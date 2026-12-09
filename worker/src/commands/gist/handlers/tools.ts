@@ -1,7 +1,6 @@
 import { Effect, Match, Option, Schema } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
-import { ComponentType } from "effecord/model/message";
-import type { FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { YaubEnv } from "@/context";
 import { GistConstants } from "@/commands/gist/constants";
 import { ToolAction } from "@/commands/gist/domain";
 import { GistPayloads } from "@/commands/gist/payloads";
@@ -12,42 +11,35 @@ import { ForkHandlers } from "./fork";
 const decodeToolAction = Schema.decodeUnknownOption(ToolAction);
 
 const handleToolSelect = (
-  ctx: FeatureDispatchContext,
   interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> => {
-  const actionOpt =
-    interaction.data.componentType === ComponentType.enums.StringSelect
-      ? Option.fromUndefinedOr(interaction.data.values[0]).pipe(
-          Option.flatMap((v) => decodeToolAction(v)),
-        )
-      : Option.none<ToolAction>();
-
-  if (Option.isNone(actionOpt)) {
-    return Effect.succeed(
-      HandlerContext.immediateEphemeralError("Invalid Tool", "Unknown tool option selected."),
+  values: ReadonlyArray<string>,
+) =>
+  Effect.suspend(() => {
+    const actionOpt = Option.fromUndefinedOr(values[0]).pipe(
+      Option.flatMap((v) => decodeToolAction(v)),
     );
-  }
 
-  if (actionOpt.value === "fork_full") {
-    return ForkHandlers.handleCardFork(ctx, interaction, "full");
-  }
+    if (Option.isNone(actionOpt)) {
+      return HandlerContext.replyEphemeralError("Invalid Tool", "Unknown tool option selected.");
+    }
 
-  if (actionOpt.value === "fork_shallow") {
-    return ForkHandlers.handleCardFork(ctx, interaction, "shallow");
-  }
+    if (actionOpt.value === "fork_full") {
+      return ForkHandlers.handleCardFork(interaction, "full");
+    }
 
-  const inspectAction = actionOpt.value;
+    if (actionOpt.value === "fork_shallow") {
+      return ForkHandlers.handleCardFork(interaction, "shallow");
+    }
 
-  return Effect.succeed(
-    HandlerContext.deferEphemeral(
-      ctx,
+    const inspectAction = actionOpt.value;
+
+    return HandlerContext.withPatchOriginalError(
+      interaction,
       Effect.gen(function* () {
+        const { fetcher } = yield* YaubEnv;
         const message = yield* HandlerContext.extractMessage(interaction);
 
-        const { raw, gzipBytes } = yield* HandlerContext.loadHistoryFromMessage(
-          message,
-          ctx.fetcher,
-        );
+        const { raw, gzipBytes } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
 
         yield* Match.value(inspectAction).pipe(
           Match.when("adv", () =>
@@ -56,7 +48,7 @@ const handleToolSelect = (
 
               if (view.inlineOk) {
                 yield* HandlerContext.patchOriginalV2(
-                  ctx,
+                  interaction,
                   GistPayloads.ephemeralNoticeComponents(
                     `Advance View — ${view.title} (v${view.version})`,
                     GistPayloads.wrapCodeblock("txt", view.formattedText),
@@ -64,7 +56,7 @@ const handleToolSelect = (
                 );
               } else {
                 yield* HandlerContext.patchOriginalV1(
-                  ctx,
+                  interaction,
                   GistPayloads.overflowV1({
                     title: `Advance View — ${view.title} (v${view.version})`,
                     summary: `Formatted output exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full view attached.`,
@@ -81,7 +73,7 @@ const handleToolSelect = (
 
               if (view.inlineOk) {
                 yield* HandlerContext.patchOriginalV2(
-                  ctx,
+                  interaction,
                   GistPayloads.ephemeralNoticeComponents(
                     `Blame — ${view.title} (v${view.version})`,
                     GistPayloads.wrapCodeblock("txt", view.formattedText),
@@ -89,7 +81,7 @@ const handleToolSelect = (
                 );
               } else {
                 yield* HandlerContext.patchOriginalV1(
-                  ctx,
+                  interaction,
                   GistPayloads.overflowV1({
                     title: `Blame — ${view.title} (v${view.version})`,
                     summary: `Blame output exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full blame attached.`,
@@ -103,8 +95,9 @@ const handleToolSelect = (
           Match.when("meta", () =>
             Effect.gen(function* () {
               const meta = yield* GistCore.inspectMetadata(raw, gzipBytes);
+
               yield* HandlerContext.patchOriginalV2(
-                ctx,
+                interaction,
                 GistPayloads.metadataResponseComponents(meta),
               );
             }),
@@ -112,16 +105,15 @@ const handleToolSelect = (
           Match.when("raw", () =>
             Effect.gen(function* () {
               const view = yield* GistCore.inspectAdvanceView(raw);
-              yield* HandlerContext.patchOriginalV1(ctx, GistPayloads.rawSourceV1(view));
+              yield* HandlerContext.patchOriginalV1(interaction, GistPayloads.rawSourceV1(view));
             }),
           ),
           Match.exhaustive,
         );
       }),
       "Tool Inspection Failed",
-    ),
-  );
-};
+    );
+  });
 
 export const ToolHandlers = {
   handleToolSelect,

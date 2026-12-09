@@ -1,11 +1,10 @@
-import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
-import {
-  ApplicationCommandOptionType,
-  ApplicationCommandType,
-  type ApplicationCommandInteraction,
-  type MessageComponentInteraction,
+import { InitialResponder } from "conducord";
+import { Effect, Option, Predicate, Schema } from "effect";
+import type {
+  ApplicationCommandInteraction,
+  MessageComponentInteraction,
 } from "effecord/model/interaction";
-import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { YaubEnv } from "@/context";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "@/commands/gist/constants";
@@ -34,50 +33,17 @@ const parseMessageUrl = (
   );
 };
 
-const extractSubcommandOptionString = (
-  interaction: ApplicationCommandInteraction,
-  optionName: string,
-): Option.Option<string> => {
-  if (interaction.data.type !== ApplicationCommandType.enums.ChatInput) {
-    return Option.none();
-  }
-
-  return Option.fromUndefinedOr(interaction.data.options).pipe(
-    Option.flatMap((opts) => Arr.head(opts)),
-    Option.flatMap((sub) =>
-      sub.type === ApplicationCommandOptionType.enums.SubCommand
-        ? Option.fromUndefinedOr(sub.options)
-        : Option.none(),
-    ),
-    Option.flatMap((subOpts) => Arr.findFirst(subOpts, (opt) => opt.name === optionName)),
-    Option.flatMap((opt) =>
-      opt.type === ApplicationCommandOptionType.enums.String
-        ? Option.some(opt.value)
-        : Option.none(),
-    ),
-  );
-};
-
 const handleForkCommand = (
-  ctx: FeatureDispatchContext,
   interaction: ApplicationCommandInteraction,
-): Effect.Effect<FeatureResponse> =>
+  messageUrl: string,
+  depthOption: Option.Option<string>,
+) =>
   Effect.gen(function* () {
+    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
-    const urlRaw = yield* extractSubcommandOptionString(
-      interaction,
-      GistConstants.OPTION_MESSAGE_URL,
-    ).pipe(
-      Effect.fromOption,
-      Effect.mapError(
-        () =>
-          new InteractionContextError({ reason: "Please provide a valid Discord message URL." }),
-      ),
-    );
-
-    const parsedUrl = yield* parseMessageUrl(urlRaw).pipe(
+    const parsedUrl = yield* parseMessageUrl(messageUrl).pipe(
       Effect.fromOption,
       Effect.mapError(
         () =>
@@ -88,16 +54,12 @@ const handleForkCommand = (
       ),
     );
 
-    const depth: ForkDepth = extractSubcommandOptionString(
-      interaction,
-      GistConstants.OPTION_DEPTH,
-    ).pipe(
+    const depth: ForkDepth = depthOption.pipe(
       Option.flatMap((v) => decodeForkDepth(v)),
       Option.getOrElse((): ForkDepth => "full"),
     );
 
     const { raw } = yield* HandlerContext.loadHistoryByMessageId(
-      ctx,
       parsedUrl.channelId,
       parsedUrl.messageId,
     ).pipe(
@@ -121,32 +83,29 @@ const handleForkCommand = (
     const compressed = yield* Gzip.compress(forked.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    return FeatureResponse.Multipart({
-      body: GistPayloads.publicCardReplyBody(forked.card),
+    yield* responder.reply({
+      components: [GistPayloads.publicCard(forked.card)],
+      componentsV2: true,
       files: [upload],
     });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(
-        HandlerContext.immediateEphemeralError(
-          "Could Not Fork Gist",
-          HandlerContext.formatErrorMessage(err),
-        ),
+      HandlerContext.replyEphemeralError(
+        "Could Not Fork Gist",
+        HandlerContext.formatErrorMessage(err),
       ),
     ),
   );
 
-const handleCardFork = (
-  ctx: FeatureDispatchContext,
-  interaction: MessageComponentInteraction,
-  depth: ForkDepth,
-): Effect.Effect<FeatureResponse> =>
+const handleCardFork = (interaction: MessageComponentInteraction, depth: ForkDepth) =>
   Effect.gen(function* () {
+    const { fetcher } = yield* YaubEnv;
+    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
     const message = yield* HandlerContext.extractMessage(interaction);
-    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
+    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
 
     const forked = yield* GistCore.forkGist(raw, {
       authorId: GistSurface.userId(surface),
@@ -158,31 +117,29 @@ const handleCardFork = (
     const compressed = yield* Gzip.compress(forked.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    return FeatureResponse.Multipart({
-      body: GistPayloads.publicCardReplyBody(forked.card),
+    yield* responder.reply({
+      components: [GistPayloads.publicCard(forked.card)],
+      componentsV2: true,
       files: [upload],
     });
   }).pipe(
     Effect.catch((err) =>
-      Effect.succeed(
-        HandlerContext.immediateEphemeralError(
-          "Could Not Fork Gist",
-          HandlerContext.formatErrorMessage(err),
-        ),
+      HandlerContext.replyEphemeralError(
+        "Could Not Fork Gist",
+        HandlerContext.formatErrorMessage(err),
       ),
     ),
   );
 
-const handleRepostButton = (
-  ctx: FeatureDispatchContext,
-  interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
+const handleRepostButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
+    const { fetcher } = yield* YaubEnv;
+    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
     const message = yield* HandlerContext.extractMessage(interaction);
-    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
+    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
     const head = yield* GistCore.readHeadForModal(raw);
     const now = HandlerContext.nowUnixSec();
 
@@ -197,8 +154,9 @@ const handleRepostButton = (
     const compressed = yield* Gzip.compress(raw);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    return FeatureResponse.Multipart({
-      body: GistPayloads.publicCardReplyBody(card),
+    yield* responder.reply({
+      components: [GistPayloads.publicCard(card)],
+      componentsV2: true,
       files: [upload],
     });
   }).pipe(
@@ -207,45 +165,41 @@ const handleRepostButton = (
         ? String(err.reason)
         : HandlerContext.formatErrorMessage(err);
 
-      return Effect.succeed(HandlerContext.immediateEphemeralError("Cannot Repost Gist", msg));
+      return HandlerContext.replyEphemeralError("Cannot Repost Gist", msg);
     }),
   );
 
-const handleRevealButton = (
-  ctx: FeatureDispatchContext,
-  interaction: MessageComponentInteraction,
-): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
-    HandlerContext.deferEphemeral(
-      ctx,
-      Effect.gen(function* () {
-        const message = yield* HandlerContext.extractMessage(interaction);
-        const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, ctx.fetcher);
-        const head = yield* GistCore.readHeadForModal(raw);
+const handleRevealButton = (interaction: MessageComponentInteraction) =>
+  HandlerContext.withPatchOriginalError(
+    interaction,
+    Effect.gen(function* () {
+      const { fetcher } = yield* YaubEnv;
+      const message = yield* HandlerContext.extractMessage(interaction);
+      const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
+      const head = yield* GistCore.readHeadForModal(raw);
 
-        if (head.content.length <= GistConstants.INLINE_EPHEMERAL_CAP) {
-          yield* HandlerContext.patchOriginalV2(
-            ctx,
-            GistPayloads.ephemeralNoticeComponents(
-              `${head.title} (\`${head.ext}\`) — v${head.version} (\`${head.headHash}\`)`,
-              GistPayloads.wrapCodeblock(head.ext, head.content),
-              GistConstants.ACCENT_INFO,
-            ),
-          );
-        } else {
-          yield* HandlerContext.patchOriginalV1(
-            ctx,
-            GistPayloads.overflowV1({
-              title: `${head.title} (v${head.version} · ${head.headHash})`,
-              summary: `Content exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full content attached.`,
-              filename: `${head.title}.${head.ext}`,
-              text: head.content,
-            }),
-          );
-        }
-      }),
-      "Reveal Failed",
-    ),
+      if (head.content.length <= GistConstants.INLINE_EPHEMERAL_CAP) {
+        yield* HandlerContext.patchOriginalV2(
+          interaction,
+          GistPayloads.ephemeralNoticeComponents(
+            `${head.title} (\`${head.ext}\`) — v${head.version} (\`${head.headHash}\`)`,
+            GistPayloads.wrapCodeblock(head.ext, head.content),
+            GistConstants.ACCENT_INFO,
+          ),
+        );
+      } else {
+        yield* HandlerContext.patchOriginalV1(
+          interaction,
+          GistPayloads.overflowV1({
+            title: `${head.title} (v${head.version} · ${head.headHash})`,
+            summary: `Content exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full content attached.`,
+            filename: `${head.title}.${head.ext}`,
+            text: head.content,
+          }),
+        );
+      }
+    }),
+    "Reveal Failed",
   );
 
 export const ForkHandlers = {

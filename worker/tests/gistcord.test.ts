@@ -1,15 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Effect, Exit, Fiber, Option, Predicate, Result, Schema } from "effect";
+import { decodeCustomId, WorkerHandler } from "conducord";
+import { Effect, Exit, Fiber, Layer, Option, Predicate, Result, Schema } from "effect";
 import { Permission } from "effecord/model/permission";
 import type { WorkerEnv } from "@/env";
-import { botRegistry } from "@/index";
-import { BotRouter } from "@/router";
+import { YaubEnv } from "@/context";
+import { yaubApp } from "@/index";
 import { DiscordConstants } from "@/shared/constants";
 import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "@/commands/gist/constants";
-import { CustomId } from "@/commands/gist/custom-id";
+import { CustomId, GistActionIds } from "@/commands/gist/custom-id";
 import { GistLockDO } from "@/commands/gist/lock";
 import { GistCore } from "@/commands/gist/wasm";
 
@@ -454,19 +455,17 @@ const createMockHarness = async () => {
     const req = await signInteractionRequest(keys.privateKey, enriched);
     const pending: Array<Promise<unknown>> = [];
 
-    const res = await Effect.runPromise(
-      BotRouter.handleRequest(
-        botRegistry,
-        req,
-        env,
-        {
-          waitUntil: (p) => {
-            pending.push(p);
-          },
-        },
-        mockFetch,
-      ),
-    );
+    const worker = WorkerHandler.make(yaubApp, {
+      publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
+      requestLayer: (_r: Request, e: WorkerEnv) =>
+        Layer.succeed(YaubEnv, { env: e, fetcher: mockFetch }),
+    });
+
+    const res = await worker.fetch(req, env, {
+      waitUntil: (p) => {
+        pending.push(p);
+      },
+    });
 
     await Promise.all(pending);
 
@@ -545,29 +544,28 @@ describe("gistcord modular worker & DO end-to-end", () => {
   test("rejects invalid signatures, handles PING/PONG, and isolates router prefixes", async () => {
     const h = await createMockHarness();
 
-    const getRes = await Effect.runPromise(
-      BotRouter.handleRequest(
-        botRegistry,
-        new Request("https://worker.test/", { method: "GET" }),
-        h.env,
-      ),
+    const bareWorker = WorkerHandler.make(yaubApp, {
+      publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
+      requestLayer: (_r: Request, e: WorkerEnv) => Layer.succeed(YaubEnv, { env: e }),
+    });
+
+    const getRes = await bareWorker.fetch(
+      new Request("https://worker.test/", { method: "GET" }),
+      h.env,
     );
 
     expect(getRes.status).toBe(405);
 
-    const badSigRes = await Effect.runPromise(
-      BotRouter.handleRequest(
-        botRegistry,
-        new Request("https://worker.test/", {
-          method: "POST",
-          headers: {
-            [DiscordConstants.SIGNATURE_HEADER]: "00".repeat(64),
-            [DiscordConstants.TIMESTAMP_HEADER]: "1700000000",
-          },
-          body: JSON.stringify({ type: 1 }),
-        }),
-        h.env,
-      ),
+    const badSigRes = await bareWorker.fetch(
+      new Request("https://worker.test/", {
+        method: "POST",
+        headers: {
+          [DiscordConstants.SIGNATURE_HEADER]: "00".repeat(64),
+          [DiscordConstants.TIMESTAMP_HEADER]: "1700000000",
+        },
+        body: JSON.stringify({ type: 1 }),
+      }),
+      h.env,
     );
 
     expect(badSigRes.status).toBe(401);
@@ -593,7 +591,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       data: { id: "9", name: "othercmd", type: 1 },
     });
 
-    expect(unknownCmdRes.status).toBe(404);
+    expect(unknownCmdRes.status).toBe(500);
 
     const unknownPrefixRes = await h.dispatch({
       id: "3",
@@ -612,7 +610,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       data: { custom_id: "poll:vote:1", component_type: 2 },
     });
 
-    expect(unknownPrefixRes.status).toBe(404);
+    expect(unknownPrefixRes.status).toBe(500);
   });
 
   test("enforces /gist new bot permissions and runs full create -> edit -> diff -> commit -> log -> revert -> tools -> settings lifecycle", async () => {
@@ -724,14 +722,10 @@ describe("gistcord modular worker & DO end-to-end", () => {
 
     expect(updModalJson.type).toBe(9);
     const updCustomId = requireDefined(updModalJson.data?.custom_id, "UpdateModal custom_id");
-    const updParsed = CustomId.parse(updCustomId);
-    expect(Option.isSome(updParsed)).toBe(true);
+    const updParsed = Effect.runSync(decodeCustomId(updCustomId));
+    expect(updParsed.routeKey).toBe(GistActionIds.UpdateModal);
 
-    if (Option.isNone(updParsed) || !Predicate.isTagged(updParsed.value, "UpdateModal")) {
-      throw new Error("Expected UpdateModal custom_id");
-    }
-
-    const v1Hash = updParsed.value.baseHash;
+    const v1Hash = requireDefined(updParsed.params[1], "UpdateModal baseHash");
 
     const previewRes = await h.dispatch({
       id: "14",

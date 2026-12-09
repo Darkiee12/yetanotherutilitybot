@@ -1,5 +1,5 @@
+import { InitialResponder } from "conducord";
 import { Data, Effect, Option, Predicate, Redacted, type Schema } from "effect";
-import { InteractionResponse } from "effecord/interactions";
 import {
   type ContextualInteraction,
   type Interaction,
@@ -9,9 +9,8 @@ import {
 } from "effecord/model/interaction";
 import type { Embed, Message, MessageComponent } from "effecord/model/message";
 import type { UploadFile } from "effecord/rest";
-import { type FeatureDispatchContext, FeatureResponse } from "@/registry";
+import { YaubEnv } from "@/context";
 import { AttachmentCache, type AttachmentFetchError } from "@/shared/cache";
-import { DiscordConstants } from "@/shared/constants";
 import {
   DiscordClient,
   type DiscordHttpError,
@@ -106,23 +105,28 @@ const loadHistoryFromMessage = (
   });
 
 const loadHistoryByMessageId = (
-  ctx: FeatureDispatchContext,
   channelId: string,
   messageId: string,
 ): Effect.Effect<
   { readonly raw: Uint8Array; readonly gzipBytes: number },
-  DiscordHttpError | Schema.SchemaError | InteractionContextError | AttachmentLoadError
+  DiscordHttpError | Schema.SchemaError | InteractionContextError | AttachmentLoadError,
+  YaubEnv
 > =>
-  DiscordClient.getMessage({
-    apiBase: ctx.env.DISCORD_API_BASE,
-    botToken: ctx.env.DISCORD_BOT_TOKEN,
-    channelId,
-    messageId,
-    fetcher: ctx.fetcher,
-  }).pipe(Effect.flatMap((msg) => loadHistoryFromMessage(msg, ctx.fetcher)));
+  Effect.gen(function* () {
+    const { env, fetcher } = yield* YaubEnv;
+
+    const msg = yield* DiscordClient.getMessage({
+      apiBase: env.DISCORD_API_BASE,
+      botToken: env.DISCORD_BOT_TOKEN,
+      channelId,
+      messageId,
+      fetcher,
+    });
+
+    return yield* loadHistoryFromMessage(msg, fetcher);
+  });
 
 const loadHistoryByWebhookToken = (
-  ctx: FeatureDispatchContext,
   applicationId: string,
   interactionToken: string,
 ): Effect.Effect<
@@ -131,14 +135,21 @@ const loadHistoryByWebhookToken = (
   | DiscordHttpError
   | Schema.SchemaError
   | InteractionContextError
-  | AttachmentLoadError
+  | AttachmentLoadError,
+  YaubEnv
 > =>
-  DiscordClient.getOriginalMessage({
-    apiBase: ctx.env.DISCORD_API_BASE,
-    applicationId,
-    interactionToken,
-    fetcher: ctx.fetcher,
-  }).pipe(Effect.flatMap((msg) => loadHistoryFromMessage(msg, ctx.fetcher)));
+  Effect.gen(function* () {
+    const { env, fetcher } = yield* YaubEnv;
+
+    const msg = yield* DiscordClient.getOriginalMessage({
+      apiBase: env.DISCORD_API_BASE,
+      applicationId,
+      interactionToken,
+      fetcher,
+    });
+
+    return yield* loadHistoryFromMessage(msg, fetcher);
+  });
 
 const loadDraftFromMessage = (
   message: Message,
@@ -174,136 +185,142 @@ const loadAnchorFromMessage = (
     onSome: (att) => AttachmentCache.fetch(att.url, att.attachmentId, fetcher),
   });
 
-const immediateEphemeralError = (heading: string, message: string): FeatureResponse =>
-  FeatureResponse.Json({
-    body: InteractionResponse.ephemeral({
+const replyEphemeralError = (heading: string, message: string) =>
+  Effect.gen(function* () {
+    const responder = yield* InitialResponder;
+
+    yield* responder.reply({
       components: GistPayloads.ephemeralNoticeComponents(
         heading,
         message,
         GistConstants.ACCENT_ERROR,
       ),
       componentsV2: true,
-      allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-    }),
+      ephemeral: true,
+    });
   });
 
 const patchOriginalV2 = (
-  ctx: FeatureDispatchContext,
+  interaction: NonPingInteraction,
   components: ReadonlyArray<MessageComponent>,
   files?: ReadonlyArray<UploadFile>,
   clearAttachments: boolean = false,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
-  DiscordClient.editOriginalResponse({
-    apiBase: ctx.env.DISCORD_API_BASE,
-    applicationId: ctx.env.DISCORD_APPLICATION_ID,
-    interactionToken: Redacted.value(ctx.interaction.token),
-    body: GistPayloads.webhookPatchV2Body(components, clearAttachments),
-    files,
-    fetcher: ctx.fetcher,
-  }).pipe(Effect.asVoid);
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
+  Effect.gen(function* () {
+    const { env, fetcher } = yield* YaubEnv;
+
+    yield* DiscordClient.editOriginalResponse({
+      apiBase: env.DISCORD_API_BASE,
+      applicationId: env.DISCORD_APPLICATION_ID,
+      interactionToken: Redacted.value(interaction.token),
+      body: GistPayloads.webhookPatchV2Body(components, clearAttachments),
+      files,
+      fetcher,
+    });
+  });
 
 const patchOriginalV1 = (
-  ctx: FeatureDispatchContext,
+  interaction: NonPingInteraction,
   payload: {
     readonly embeds: ReadonlyArray<Embed>;
     readonly files: ReadonlyArray<UploadFile>;
   },
   clearAttachments: boolean = false,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
-  DiscordClient.editOriginalResponse({
-    apiBase: ctx.env.DISCORD_API_BASE,
-    applicationId: ctx.env.DISCORD_APPLICATION_ID,
-    interactionToken: Redacted.value(ctx.interaction.token),
-    body: GistPayloads.webhookPatchV1Body(payload.embeds, clearAttachments),
-    files: payload.files,
-    fetcher: ctx.fetcher,
-  }).pipe(Effect.asVoid);
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
+  Effect.gen(function* () {
+    const { env, fetcher } = yield* YaubEnv;
+
+    yield* DiscordClient.editOriginalResponse({
+      apiBase: env.DISCORD_API_BASE,
+      applicationId: env.DISCORD_APPLICATION_ID,
+      interactionToken: Redacted.value(interaction.token),
+      body: GistPayloads.webhookPatchV1Body(payload.embeds, clearAttachments),
+      files: payload.files,
+      fetcher,
+    });
+  });
 
 const patchOriginalError = (
-  ctx: FeatureDispatchContext,
+  interaction: NonPingInteraction,
   heading: string,
   message: string,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
   patchOriginalV2(
-    ctx,
+    interaction,
     GistPayloads.ephemeralNoticeComponents(heading, message, GistConstants.ACCENT_ERROR),
   );
 
 const sendFollowupV2 = (
-  ctx: FeatureDispatchContext,
+  interaction: NonPingInteraction,
   components: ReadonlyArray<MessageComponent>,
   files?: ReadonlyArray<UploadFile>,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
-  DiscordClient.sendFollowupMessage({
-    apiBase: ctx.env.DISCORD_API_BASE,
-    applicationId: ctx.env.DISCORD_APPLICATION_ID,
-    interactionToken: Redacted.value(ctx.interaction.token),
-    body: GistPayloads.followupV2Body(components),
-    files,
-    fetcher: ctx.fetcher,
-  }).pipe(Effect.asVoid);
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
+  Effect.gen(function* () {
+    const { env, fetcher } = yield* YaubEnv;
+
+    yield* DiscordClient.sendFollowupMessage({
+      apiBase: env.DISCORD_API_BASE,
+      applicationId: env.DISCORD_APPLICATION_ID,
+      interactionToken: Redacted.value(interaction.token),
+      body: GistPayloads.followupV2Body(components),
+      files,
+      fetcher,
+    });
+  });
 
 const sendFollowupV1 = (
-  ctx: FeatureDispatchContext,
+  interaction: NonPingInteraction,
   payload: {
     readonly embeds: ReadonlyArray<Embed>;
     readonly files: ReadonlyArray<UploadFile>;
   },
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
-  DiscordClient.sendFollowupMessage({
-    apiBase: ctx.env.DISCORD_API_BASE,
-    applicationId: ctx.env.DISCORD_APPLICATION_ID,
-    interactionToken: Redacted.value(ctx.interaction.token),
-    body: GistPayloads.followupV1Body(payload.embeds),
-    files: payload.files,
-    fetcher: ctx.fetcher,
-  }).pipe(Effect.asVoid);
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
+  Effect.gen(function* () {
+    const { env, fetcher } = yield* YaubEnv;
+
+    yield* DiscordClient.sendFollowupMessage({
+      apiBase: env.DISCORD_API_BASE,
+      applicationId: env.DISCORD_APPLICATION_ID,
+      interactionToken: Redacted.value(interaction.token),
+      body: GistPayloads.followupV1Body(payload.embeds),
+      files: payload.files,
+      fetcher,
+    });
+  });
 
 const sendFollowupError = (
-  ctx: FeatureDispatchContext,
+  interaction: NonPingInteraction,
   heading: string,
   message: string,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError> =>
+): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
   sendFollowupV2(
-    ctx,
+    interaction,
     GistPayloads.ephemeralNoticeComponents(heading, message, GistConstants.ACCENT_ERROR),
   );
 
-const deferEphemeral = <E extends FormattableError>(
-  ctx: FeatureDispatchContext,
-  work: Effect.Effect<void, E>,
+const withPatchOriginalError = <E extends FormattableError, R>(
+  interaction: NonPingInteraction,
+  work: Effect.Effect<void, E, R>,
   errorHeading: string = "Gist Error",
-): FeatureResponse =>
-  FeatureResponse.Deferred({
-    ack: InteractionResponse.defer({ ephemeral: true }),
-    followup: work.pipe(
-      Effect.catch((err) => patchOriginalError(ctx, errorHeading, formatErrorMessage(err))),
+): Effect.Effect<void, never, R | YaubEnv> =>
+  work.pipe(
+    Effect.catch((err) => patchOriginalError(interaction, errorHeading, formatErrorMessage(err))),
+    Effect.catch((fallbackErr) =>
+      Effect.logError("Failed to patch gist error response", fallbackErr),
     ),
-  });
+  );
 
-const deferUpdate = <E extends FormattableError>(
-  ctx: FeatureDispatchContext,
-  work: Effect.Effect<void, E>,
+const withFollowupError = <E extends FormattableError, R>(
+  interaction: NonPingInteraction,
+  work: Effect.Effect<void, E, R>,
   errorHeading: string = "Gist Error",
-): FeatureResponse =>
-  FeatureResponse.Deferred({
-    ack: InteractionResponse.deferUpdate(),
-    followup: work.pipe(
-      Effect.catch((err) => patchOriginalError(ctx, errorHeading, formatErrorMessage(err))),
+): Effect.Effect<void, never, R | YaubEnv> =>
+  work.pipe(
+    Effect.catch((err) => sendFollowupError(interaction, errorHeading, formatErrorMessage(err))),
+    Effect.catch((fallbackErr) =>
+      Effect.logError("Failed to send gist error followup", fallbackErr),
     ),
-  });
-
-const deferUpdateWithFollowup = <E extends FormattableError>(
-  ctx: FeatureDispatchContext,
-  work: Effect.Effect<void, E>,
-  errorHeading: string = "Gist Error",
-): FeatureResponse =>
-  FeatureResponse.Deferred({
-    ack: InteractionResponse.deferUpdate(),
-    followup: work.pipe(
-      Effect.catch((err) => sendFollowupError(ctx, errorHeading, formatErrorMessage(err))),
-    ),
-  });
+  );
 
 export const HandlerContext = {
   nowUnixSec,
@@ -315,14 +332,13 @@ export const HandlerContext = {
   loadHistoryByWebhookToken,
   loadDraftFromMessage,
   loadAnchorFromMessage,
-  immediateEphemeralError,
+  replyEphemeralError,
   patchOriginalV2,
   patchOriginalV1,
   patchOriginalError,
   sendFollowupV2,
   sendFollowupV1,
   sendFollowupError,
-  deferEphemeral,
-  deferUpdate,
-  deferUpdateWithFollowup,
+  withPatchOriginalError,
+  withFollowupError,
 } as const;

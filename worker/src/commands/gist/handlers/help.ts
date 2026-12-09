@@ -1,19 +1,17 @@
+import { InitialResponder } from "conducord";
 import { Effect } from "effect";
-import { InteractionResponse } from "effecord/interactions";
-import { FeatureResponse } from "@/registry";
-import { DiscordConstants } from "@/shared/constants";
 import { GistPayloads } from "@/commands/gist/payloads";
 
-const handleHelpCommand = (): Effect.Effect<FeatureResponse> =>
-  Effect.succeed(
-    FeatureResponse.Json({
-      body: InteractionResponse.ephemeral({
-        components: GistPayloads.helpComponents(),
-        componentsV2: true,
-        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-      }),
-    }),
-  );
+const handleHelpCommand = () =>
+  Effect.gen(function* () {
+    const responder = yield* InitialResponder;
+
+    yield* responder.reply({
+      components: GistPayloads.helpComponents(),
+      componentsV2: true,
+      ephemeral: true,
+    });
+  });
 
 export const HelpHandlers = {
   handleHelpCommand,
