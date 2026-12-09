@@ -1,6 +1,6 @@
 import { Action } from "conducord";
-import { GistActionIds } from "@/commands/gist/custom-id";
-import { ForkHandlers } from "@/commands/gist/handlers/fork";
+import { GistActionIds } from "@/features/gist/custom-id";
+import { ForkHandlers } from "@/features/gist/handlers/fork";
 
 export default Action.button({
   id: GistActionIds.RevealButton,

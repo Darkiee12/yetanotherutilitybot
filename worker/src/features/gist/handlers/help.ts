@@ -1,6 +1,6 @@
 import { InitialResponder } from "conducord";
 import { Effect } from "effect";
-import { GistPayloads } from "@/commands/gist/payloads";
+import { GistPayloads } from "@/features/gist/payloads";
 
 const handleHelpCommand = () =>
   Effect.gen(function* () {

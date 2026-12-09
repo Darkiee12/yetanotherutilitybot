@@ -1,6 +1,6 @@
 import { Action } from "conducord";
-import { GistActionCodecs, GistActionIds } from "@/commands/gist/custom-id";
-import { LogHandlers } from "@/commands/gist/handlers/log";
+import { GistActionCodecs, GistActionIds } from "@/features/gist/custom-id";
+import { LogHandlers } from "@/features/gist/handlers/log";
 
 export default Action.button({
   id: GistActionIds.LogPage,

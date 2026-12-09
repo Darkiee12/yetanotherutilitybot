@@ -9,12 +9,12 @@ import { YaubEnv } from "@/services";
 import { yaubApp } from "@/index";
 import { DiscordConstants } from "@/shared/constants";
 import { Gzip } from "@/shared/gzip";
-import { GistConstants } from "@/commands/gist/constants";
-import { CustomId, GistActionIds } from "@/commands/gist/custom-id";
-import { GistLockDO } from "@/commands/gist/lock";
-import { GistCore } from "@/commands/gist/wasm";
+import { GistConstants } from "@/features/gist/constants";
+import { CustomId, GistActionIds } from "@/features/gist/custom-id";
+import { GistLockDO } from "@/features/gist/lock";
+import { GistCore } from "@/features/gist/wasm";
 
-const wasmPath = resolve(import.meta.dir, "../src/commands/gist/pkg/gistcord_core_bg.wasm");
+const wasmPath = resolve(import.meta.dir, "../src/features/gist/pkg/gistcord_core_bg.wasm");
 const wasmBytes = readFileSync(wasmPath);
 
 GistCore.initWithModule(new WebAssembly.Module(wasmBytes));

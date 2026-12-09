@@ -1,6 +1,6 @@
 import { Action } from "conducord";
-import { GistActionIds } from "@/commands/gist/custom-id";
-import { SettingsHandlers } from "@/commands/gist/handlers/settings";
+import { GistActionIds } from "@/features/gist/custom-id";
+import { SettingsHandlers } from "@/features/gist/handlers/settings";
 
 export default Action.button({
   id: GistActionIds.SettingButton,

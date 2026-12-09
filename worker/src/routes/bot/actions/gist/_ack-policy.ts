@@ -1,6 +1,6 @@
 import { Invocation } from "conducord";
 import { Effect } from "effect";
-import { GistTransport } from "@/commands/gist/transport";
+import { GistTransport } from "@/features/gist/transport";
 import { YaubEnv } from "@/services";
 
 export const resolveTransportAckPolicy = (invocation: Invocation) =>

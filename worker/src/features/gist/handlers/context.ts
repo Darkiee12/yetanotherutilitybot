@@ -18,8 +18,8 @@ import {
   type WebhookExpiredError,
 } from "@/shared/discord";
 import { type DecompressionLimitError, Gzip, type GzipError } from "@/shared/gzip";
-import { GistConstants } from "@/commands/gist/constants";
-import { GistPayloads } from "@/commands/gist/payloads";
+import { GistConstants } from "@/features/gist/constants";
+import { GistPayloads } from "@/features/gist/payloads";
 
 export type NonPingInteraction = Exclude<
   Interaction,

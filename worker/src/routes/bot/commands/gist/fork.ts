@@ -1,6 +1,6 @@
 import { Command, CommandOption } from "conducord";
-import { GistConstants } from "@/commands/gist/constants";
-import { ForkHandlers } from "@/commands/gist/handlers/fork";
+import { GistConstants } from "@/features/gist/constants";
+import { ForkHandlers } from "@/features/gist/handlers/fork";
 
 export default Command.make({
   name: GistConstants.SUBCOMMAND_FORK,

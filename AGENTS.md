@@ -15,14 +15,14 @@ Run from repo root unless noted:
 
 ## Authoritative Context & Progressive Disclosure
 
-- Follow `worker/src/commands/gist/` as the canonical feature module layout.
+- Follow `worker/src/features/gist/` as the canonical feature module layout.
 - Check `worker/node_modules/effect` and installed `effecord` exports before writing any helper, schema, or Discord constant. Never assume Effect v3 APIs or duplicate upstream types.
 - Load matching project skills under `.agents/skills/` before deep work on Effect v4 patterns, Rust WASM cores, or adding a new feature.
 - Mechanical style rules (zero comments, strict types, no nullish comparisons, panic-free Rust) are enforced by `oxlint`, `tsconfig.json`, and `clippy`—fix violations at the source rather than disabling rules.
 
 ## Architecture Invariants (Hard Rules)
 
-- **Strict feature isolation & file-based routing:** `worker/src/shared/` must never import from `worker/src/commands/*`. Add Discord routes under `worker/src/routes/bot/commands/<feature>/` (`_group.ts` + subcommands) and `worker/src/routes/bot/actions/<feature>/`, put shared Effect services in `worker/src/services/`, regenerate `worker/src/conducord.*.gen.ts` via `bun --cwd worker run generate` (or `bun --cwd worker run dev`), and re-export any Durable Object class from `worker/src/index.ts`.
+- **Strict feature isolation & file-based routing:** `worker/src/shared/` must never import from `worker/src/features/*`. Add Discord routes under `worker/src/routes/bot/commands/<feature>/` (`_group.ts` + subcommands) and `worker/src/routes/bot/actions/<feature>/`, put shared Effect services in `worker/src/services/`, regenerate `worker/src/conducord.*.gen.ts` via `bun --cwd worker run generate` (or `bun --cwd worker run dev`), and re-export any Durable Object class from `worker/src/index.ts`.
 - **Hybrid auth precedence & secrets:** Always derive `Surface` and `Transport` fresh per interaction with strict `Guild-Install > User-Install` precedence (`context === Guild` AND `"0"` in `authorizingIntegrationOwners`, guarding against `BOT_DM` `"0": "0"`). Encrypt `WebhookAnchor` interaction tokens with Web Crypto AES-256-GCM via `ANCHOR_TOKEN_SECRET` and AAD `${originMsgId}:${authorId}`.
 - **Custom ID namespacing:** Encode every component/modal `custom_id` with Conducord `encodeCustomId` (`c1:` codec) using unique `<feature>_<action>` IDs that fit within Discord's 100-char limit.
 - **Cloudflare runtime traps:**

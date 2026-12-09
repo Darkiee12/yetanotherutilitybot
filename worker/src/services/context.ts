@@ -1,5 +1,5 @@
 import { Context, type DateTime } from "effect";
-import type { CurrencyRateFetcher } from "@/commands/convert/currency";
+import type { CurrencyRateFetcher } from "@/features/convert/currency";
 import type { WorkerEnv } from "@/env";
 
 export interface YaubEnvService {

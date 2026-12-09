@@ -1,9 +1,9 @@
 import { Command, CommandOption, InitialResponder } from "conducord";
 import { DateTime, Effect, Option } from "effect";
-import { ConvertAutocomplete } from "@/commands/convert/autocomplete";
-import { ConvertConstants } from "@/commands/convert/constants";
-import { CurrencyConverter } from "@/commands/convert/currency";
-import { ConvertDispatch } from "@/commands/convert/dispatch";
+import { ConvertAutocomplete } from "@/features/convert/autocomplete";
+import { ConvertConstants } from "@/features/convert/constants";
+import { CurrencyConverter } from "@/features/convert/currency";
+import { ConvertDispatch } from "@/features/convert/dispatch";
 import { ConvertDeps } from "@/services";
 
 export default Command.make({

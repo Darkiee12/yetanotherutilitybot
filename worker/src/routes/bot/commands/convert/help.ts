@@ -1,8 +1,8 @@
 import { Command, CommandOption, InitialResponder } from "conducord";
 import { Effect } from "effect";
-import { ConvertConstants } from "@/commands/convert/constants";
-import { ConvertDispatch } from "@/commands/convert/dispatch";
-import { ConvertHelp } from "@/commands/convert/help";
+import { ConvertConstants } from "@/features/convert/constants";
+import { ConvertDispatch } from "@/features/convert/dispatch";
+import { ConvertHelp } from "@/features/convert/help";
 
 export default Command.make({
   name: ConvertConstants.SUBCOMMAND_HELP,

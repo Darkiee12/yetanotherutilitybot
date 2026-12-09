@@ -1,6 +1,6 @@
 import { Command } from "conducord";
-import { GistConstants } from "@/commands/gist/constants";
-import { CreateHandlers } from "@/commands/gist/handlers/create";
+import { GistConstants } from "@/features/gist/constants";
+import { CreateHandlers } from "@/features/gist/handlers/create";
 
 export default Command.make({
   name: GistConstants.SUBCOMMAND_NEW,

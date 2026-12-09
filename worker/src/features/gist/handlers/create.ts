@@ -11,11 +11,11 @@ import { YaubEnv } from "@/services";
 import { AttachmentCache } from "@/shared/cache";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
-import { GistConstants } from "@/commands/gist/constants";
-import { GistAuth, type InitDraftState, InitDraftStateSchema } from "@/commands/gist/domain";
-import { GistPayloads } from "@/commands/gist/payloads";
-import { GistSurface } from "@/commands/gist/surface";
-import { GistCore } from "@/commands/gist/wasm";
+import { GistConstants } from "@/features/gist/constants";
+import { GistAuth, type InitDraftState, InitDraftStateSchema } from "@/features/gist/domain";
+import { GistPayloads } from "@/features/gist/payloads";
+import { GistSurface } from "@/features/gist/surface";
+import { GistCore } from "@/features/gist/wasm";
 import { HandlerContext, InteractionContextError } from "./context";
 
 const utf8Encoder = new TextEncoder();

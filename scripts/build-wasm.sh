@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${ROOT_DIR}/worker/src/commands/gist/pkg"
+OUT_DIR="${ROOT_DIR}/worker/src/features/gist/pkg"
 
 cargo build \
   --manifest-path "${ROOT_DIR}/Cargo.toml" \

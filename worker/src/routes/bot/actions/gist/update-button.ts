@@ -1,9 +1,9 @@
 import { Action, Invocation } from "conducord";
 import { Effect, Option } from "effect";
-import { GistActionIds } from "@/commands/gist/custom-id";
-import { HandlerContext } from "@/commands/gist/handlers/context";
-import { EditHandlers } from "@/commands/gist/handlers/edit";
-import { GistCore } from "@/commands/gist/wasm";
+import { GistActionIds } from "@/features/gist/custom-id";
+import { HandlerContext } from "@/features/gist/handlers/context";
+import { EditHandlers } from "@/features/gist/handlers/edit";
+import { GistCore } from "@/features/gist/wasm";
 import { YaubEnv } from "@/services";
 
 export default Action.button({

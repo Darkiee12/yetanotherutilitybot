@@ -1,6 +1,6 @@
 import { Action } from "conducord";
-import { GistActionCodecs, GistActionIds } from "@/commands/gist/custom-id";
-import { EditHandlers } from "@/commands/gist/handlers/edit";
+import { GistActionCodecs, GistActionIds } from "@/features/gist/custom-id";
+import { EditHandlers } from "@/features/gist/handlers/edit";
 
 export default Action.modal({
   id: GistActionIds.EditAgainModal,

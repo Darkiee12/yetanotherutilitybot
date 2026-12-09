@@ -2,13 +2,13 @@ import { Effect, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import { YaubEnv } from "@/services";
 import { DiscordClient } from "@/shared/discord";
-import { GistConstants } from "@/commands/gist/constants";
-import type { DraftHash } from "@/commands/gist/domain";
-import { GistLock, LockResponse } from "@/commands/gist/lock";
-import { GistPayloads } from "@/commands/gist/payloads";
-import { GistSurface } from "@/commands/gist/surface";
-import { GistTransport, LockTransport } from "@/commands/gist/transport";
-import { GistCore } from "@/commands/gist/wasm";
+import { GistConstants } from "@/features/gist/constants";
+import type { DraftHash } from "@/features/gist/domain";
+import { GistLock, LockResponse } from "@/features/gist/lock";
+import { GistPayloads } from "@/features/gist/payloads";
+import { GistSurface } from "@/features/gist/surface";
+import { GistTransport, LockTransport } from "@/features/gist/transport";
+import { GistCore } from "@/features/gist/wasm";
 import { HandlerContext, InteractionContextError } from "./context";
 
 const buildOriginMessageUrl = (

@@ -1,8 +1,8 @@
 import { Action, Invocation } from "conducord";
 import { Effect } from "effect";
 import { ComponentType } from "effecord/model/message";
-import { GistActionIds } from "@/commands/gist/custom-id";
-import { ToolHandlers } from "@/commands/gist/handlers/tools";
+import { GistActionIds } from "@/features/gist/custom-id";
+import { ToolHandlers } from "@/features/gist/handlers/tools";
 
 export default Action.select({
   id: GistActionIds.ToolSelect,

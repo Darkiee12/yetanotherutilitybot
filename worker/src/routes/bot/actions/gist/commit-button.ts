@@ -1,6 +1,6 @@
 import { Action } from "conducord";
-import { GistActionCodecs, GistActionIds } from "@/commands/gist/custom-id";
-import { CommitHandlers } from "@/commands/gist/handlers/commit";
+import { GistActionCodecs, GistActionIds } from "@/features/gist/custom-id";
+import { CommitHandlers } from "@/features/gist/handlers/commit";
 
 export default Action.button({
   id: GistActionIds.Commit,

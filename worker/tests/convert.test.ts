@@ -18,13 +18,13 @@ import type {
   Interaction,
 } from "effecord/model/interaction";
 import type { CreateInteractionResponseBody } from "effecord/rest";
-import { ConvertAutocomplete } from "@/commands/convert/autocomplete";
-import { ConvertConstants } from "@/commands/convert/constants";
-import { CurrencyFetchError } from "@/commands/convert/currency";
-import type { CurrencyRateFetcher } from "@/commands/convert/currency";
-import { ConversionOutcome, ConvertEngine } from "@/commands/convert/engine";
-import { NumberFormatter } from "@/commands/convert/format";
-import { PairParser, PairQuery } from "@/commands/convert/parser";
+import { ConvertAutocomplete } from "@/features/convert/autocomplete";
+import { ConvertConstants } from "@/features/convert/constants";
+import { CurrencyFetchError } from "@/features/convert/currency";
+import type { CurrencyRateFetcher } from "@/features/convert/currency";
+import { ConversionOutcome, ConvertEngine } from "@/features/convert/engine";
+import { NumberFormatter } from "@/features/convert/format";
+import { PairParser, PairQuery } from "@/features/convert/parser";
 import type { WorkerEnv } from "@/env";
 import { ConvertDeps, type ConvertDepsService, YaubEnv } from "@/services";
 import { yaubApp } from "@/index";

@@ -5,7 +5,7 @@ import { botRoutes } from "@/conducord.bot.gen";
 import type { WorkerEnv } from "@/env";
 import { YaubEnv } from "@/services";
 
-export { GistLockDO } from "@/commands/gist/lock";
+export { GistLockDO } from "@/features/gist/lock";
 
 export const yaubApp = Effect.runSync(
   Conducord.make({

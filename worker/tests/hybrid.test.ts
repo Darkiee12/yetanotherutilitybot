@@ -5,12 +5,12 @@ import { WorkerHandler } from "conducord";
 import { Effect, Layer, Option, Predicate, Schema } from "effect";
 import { ApplicationIntegrationType } from "effecord/model/application";
 import { Interaction, InteractionContextType } from "effecord/model/interaction";
-import { GistConstants } from "@/commands/gist/constants";
-import { CustomId } from "@/commands/gist/custom-id";
-import { GistLockDO } from "@/commands/gist/lock";
-import { GistSurface } from "@/commands/gist/surface";
-import { GistTransport } from "@/commands/gist/transport";
-import { GistCore } from "@/commands/gist/wasm";
+import { GistConstants } from "@/features/gist/constants";
+import { CustomId } from "@/features/gist/custom-id";
+import { GistLockDO } from "@/features/gist/lock";
+import { GistSurface } from "@/features/gist/surface";
+import { GistTransport } from "@/features/gist/transport";
+import { GistCore } from "@/features/gist/wasm";
 import type { WorkerEnv } from "@/env";
 import { YaubEnv } from "@/services";
 import { yaubApp } from "@/index";
@@ -19,7 +19,7 @@ import { DiscordConstants } from "@/shared/constants";
 import { Gzip } from "@/shared/gzip";
 
 const wasmBytes = readFileSync(
-  resolve(import.meta.dir, "../src/commands/gist/pkg/gistcord_core_bg.wasm"),
+  resolve(import.meta.dir, "../src/features/gist/pkg/gistcord_core_bg.wasm"),
 );
 
 GistCore.initWithModule(new WebAssembly.Module(wasmBytes));

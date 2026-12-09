@@ -1,6 +1,6 @@
 import { Action } from "conducord";
-import { GistActionIds } from "@/commands/gist/custom-id";
-import { LogHandlers } from "@/commands/gist/handlers/log";
+import { GistActionIds } from "@/features/gist/custom-id";
+import { LogHandlers } from "@/features/gist/handlers/log";
 
 export default Action.select({
   id: GistActionIds.LogSelect,

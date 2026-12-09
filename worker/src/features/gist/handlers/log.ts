@@ -6,12 +6,12 @@ import { YaubEnv } from "@/services";
 import { AnchorToken } from "@/shared/anchor";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
-import { GistConstants } from "@/commands/gist/constants";
-import type { LogCommitOp, PositiveVersion } from "@/commands/gist/domain";
-import { GistPayloads } from "@/commands/gist/payloads";
-import { GistSurface } from "@/commands/gist/surface";
-import { GistTransport } from "@/commands/gist/transport";
-import { GistCore } from "@/commands/gist/wasm";
+import { GistConstants } from "@/features/gist/constants";
+import type { LogCommitOp, PositiveVersion } from "@/features/gist/domain";
+import { GistPayloads } from "@/features/gist/payloads";
+import { GistSurface } from "@/features/gist/surface";
+import { GistTransport } from "@/features/gist/transport";
+import { GistCore } from "@/features/gist/wasm";
 import { HandlerContext } from "./context";
 
 const handleLogOpenButton = (interaction: MessageComponentInteraction, page: number) =>
