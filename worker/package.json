@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build:wasm": "bash ../scripts/build-wasm.sh",
-    "dev": "bun --env-file=.dev.vars run register && wrangler dev",
+    "dev": "conducord dev --target worker",
     "deploy": "bun --env-file=.dev.vars run register && wrangler deploy",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint --type-aware -c oxlint.config.ts src tests",
@@ -13,7 +13,9 @@
     "register": "bun run scripts/register-commands.ts",
     "deploy:dry": "wrangler deploy --dry-run",
     "fmt": "oxfmt src tests scripts",
-    "fmt:check": "oxfmt --check src tests scripts"
+    "fmt:check": "oxfmt --check src tests scripts",
+    "generate": "conducord generate",
+    "sync": "conducord sync --app src/index.ts"
   },
   "dependencies": {
     "conducord": "https://github.com/Darkiee12/conducord/releases/download/v0.4.0/conducord-0.4.0.tgz",

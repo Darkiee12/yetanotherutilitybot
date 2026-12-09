@@ -5,7 +5,7 @@ import type {
   MessageComponentInteraction,
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import { YaubEnv } from "@/context";
+import { YaubEnv } from "@/services";
 import { AnchorToken } from "@/shared/anchor";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";

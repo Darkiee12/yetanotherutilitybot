@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
-import { YaubEnv } from "@/context";
+import { YaubEnv } from "@/services";
 import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "@/commands/gist/constants";
 import type { DraftHash } from "@/commands/gist/domain";

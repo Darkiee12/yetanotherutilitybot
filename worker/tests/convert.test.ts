@@ -26,7 +26,7 @@ import { ConversionOutcome, ConvertEngine } from "@/commands/convert/engine";
 import { NumberFormatter } from "@/commands/convert/format";
 import { PairParser, PairQuery } from "@/commands/convert/parser";
 import type { WorkerEnv } from "@/env";
-import { ConvertDeps, type ConvertDepsService, YaubEnv } from "@/context";
+import { ConvertDeps, type ConvertDepsService, YaubEnv } from "@/services";
 import { yaubApp } from "@/index";
 
 const FAKE_ENV: WorkerEnv = {
@@ -366,7 +366,7 @@ describe("ConvertFeature router integration", () => {
 
     const subNames = convertDef?.options?.map((opt) => opt.name) ?? [];
 
-    expect(subNames).toEqual(["index", "help"]);
+    expect(subNames).toEqual(["help", "index"]);
   });
 
   test("handles autocomplete interactions for /convert index unit and /convert help category", async () => {

@@ -2,7 +2,7 @@ import { InitialResponder } from "conducord";
 import { Effect, Match, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
 import { ComponentType } from "effecord/model/message";
-import { YaubEnv } from "@/context";
+import { YaubEnv } from "@/services";
 import { AnchorToken } from "@/shared/anchor";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";

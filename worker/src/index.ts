@@ -1,18 +1,17 @@
 import { AllowedMentionsPolicy, Conducord, WorkerHandler } from "conducord";
+import { Observability } from "conducord/observability";
 import { Effect, Layer } from "effect";
-import { ConvertPlugin } from "./commands/convert";
-import { GistPlugin } from "./commands/gist";
-import { YaubEnv } from "./context";
-import type { WorkerEnv } from "./env";
+import { botRoutes } from "@/conducord.bot.gen";
+import type { WorkerEnv } from "@/env";
+import { YaubEnv } from "@/services";
 
-export { GistLockDO } from "./commands/gist/lock";
+export { GistLockDO } from "@/commands/gist/lock";
 
 export const yaubApp = Effect.runSync(
   Conducord.make({
-    routes: [],
-    plugins: [GistPlugin, ConvertPlugin],
-    appLayer: Layer.empty,
+    routes: botRoutes,
     defaultAllowedMentions: AllowedMentionsPolicy.None(),
+    appLayer: Observability.layer({ mode: "prod" }),
   }),
 );
 

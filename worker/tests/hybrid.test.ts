@@ -12,7 +12,7 @@ import { GistSurface } from "@/commands/gist/surface";
 import { GistTransport } from "@/commands/gist/transport";
 import { GistCore } from "@/commands/gist/wasm";
 import type { WorkerEnv } from "@/env";
-import { YaubEnv } from "@/context";
+import { YaubEnv } from "@/services";
 import { yaubApp } from "@/index";
 import { AnchorToken } from "@/shared/anchor";
 import { DiscordConstants } from "@/shared/constants";

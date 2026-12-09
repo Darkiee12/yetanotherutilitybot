@@ -52,6 +52,10 @@ jobs:
         working-directory: worker
         run: ./node_modules/.bin/effect-tsgo patch --typescript --oxlint
 
+      - name: Generate Conducord route manifests
+        working-directory: worker
+        run: bun run generate
+
       - name: Typecheck
         working-directory: worker
         run: bun run typecheck

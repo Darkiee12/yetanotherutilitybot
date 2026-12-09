@@ -19,6 +19,7 @@ export default defineConfig({
     "node_modules/**",
     "dist/**",
     "**/pkg/**",
+    "src/*.gen.ts",
     "tools/oxlint/anti-slop/**",
   ],
   jsPlugins: [

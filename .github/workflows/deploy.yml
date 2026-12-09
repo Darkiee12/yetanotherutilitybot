@@ -38,6 +38,10 @@ jobs:
         working-directory: worker
         run: bun install --frozen-lockfile --ignore-scripts
 
+      - name: Generate Conducord route manifests
+        working-directory: worker
+        run: bun run generate
+
       - name: Register Discord slash commands
         if: ${{ secrets.DISCORD_APPLICATION_ID != '' && secrets.DISCORD_BOT_TOKEN != '' }}
         working-directory: worker

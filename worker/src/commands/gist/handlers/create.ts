@@ -7,7 +7,7 @@ import type {
   ModalSubmitInteraction,
 } from "effecord/model/interaction";
 import type { Message } from "effecord/model/message";
-import { YaubEnv } from "@/context";
+import { YaubEnv } from "@/services";
 import { AttachmentCache } from "@/shared/cache";
 import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";

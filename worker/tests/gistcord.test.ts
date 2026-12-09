@@ -5,7 +5,7 @@ import { decodeCustomId, WorkerHandler } from "conducord";
 import { Effect, Exit, Fiber, Layer, Option, Predicate, Result, Schema } from "effect";
 import { Permission } from "effecord/model/permission";
 import type { WorkerEnv } from "@/env";
-import { YaubEnv } from "@/context";
+import { YaubEnv } from "@/services";
 import { yaubApp } from "@/index";
 import { DiscordConstants } from "@/shared/constants";
 import { Gzip } from "@/shared/gzip";

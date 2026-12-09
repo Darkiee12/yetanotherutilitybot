@@ -9,7 +9,7 @@ import {
 } from "effecord/model/interaction";
 import type { Embed, Message, MessageComponent } from "effecord/model/message";
 import type { UploadFile } from "effecord/rest";
-import { YaubEnv } from "@/context";
+import { YaubEnv } from "@/services";
 import { AttachmentCache, type AttachmentFetchError } from "@/shared/cache";
 import {
   DiscordClient,

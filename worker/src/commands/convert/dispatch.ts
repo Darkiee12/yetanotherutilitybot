@@ -1,17 +1,7 @@
-import {
-  Command,
-  CommandGroup,
-  CommandOption,
-  InitialResponder,
-  Plugin,
-  type RenderableMessagePayload,
-} from "conducord";
-import { DateTime, Effect, Option, String as Str } from "effect";
+import type { RenderableMessagePayload } from "conducord";
+import { Effect, Option, String as Str } from "effect";
+import type { DateTime } from "effect";
 import { EmbedBuilder } from "effecord/builders";
-import { ApplicationIntegrationType } from "effecord/model/application";
-import { InteractionContextType } from "effecord/model/interaction";
-import { ConvertDeps } from "@/context";
-import { ConvertAutocomplete } from "./autocomplete";
 import { BaseCatalog, BaseConversionOutcome, BaseConverter } from "./base";
 import { ColorCatalog, ColorConversionOutcome, ColorConverter } from "./color";
 import { ComplexCatalog, ComplexConversionOutcome, ComplexConverter } from "./complex";
@@ -20,7 +10,6 @@ import { CurrencyCatalog, CurrencyConverter } from "./currency";
 import type { CurrencyRateFetcher } from "./currency";
 import { ConversionOutcome, ConvertEngine } from "./engine";
 import { NumberFormatter } from "./format";
-import { ConvertHelp } from "./help";
 import { PairParser, PairQuery } from "./parser";
 import { TimeZoneCatalog, TimeZoneConversionOutcome, TimeZoneConverter } from "./timezone";
 import { Units } from "./units";
@@ -346,98 +335,8 @@ const dispatchConversion = (
     },
   });
 
-const convertIndexCommand = Command.make({
-  name: ConvertConstants.SUBCOMMAND_INDEX,
-  description: "Convert a value between compatible units, currencies, bases, timezones, or colors",
-  ackPolicy: "Immediate",
-  options: {
-    value: CommandOption.string({
-      description: "Value to convert (number, base digits, time/timestamp, or color)",
-      required: true,
-    }),
-    unit: CommandOption.string({
-      description: "Conversion pair (e.g. MiB -> MB, USD -> VND, hex -> int, ICT -> EST)",
-      required: true,
-      autocomplete: true,
-    }),
-    ephemeral: CommandOption.boolean({
-      description: "Only show the result to you (default: false)",
-      required: false,
-    }),
-  },
-  autocomplete: {
-    unit: ({ focused }) => Effect.succeed(ConvertAutocomplete.suggest(focused)),
-  },
-  handler: ({ options }) =>
-    Effect.gen(function* () {
-      const responder = yield* InitialResponder;
-      const depsOpt = yield* Effect.serviceOption(ConvertDeps);
-
-      const rateFetcher = Option.flatMap(depsOpt, (d) =>
-        Option.fromUndefinedOr(d.rateFetcher),
-      ).pipe(Option.getOrElse(() => CurrencyConverter.fetchFromFrankfurter));
-
-      const referenceUtc = Option.flatMap(depsOpt, (d) =>
-        Option.fromUndefinedOr(d.referenceUtc),
-      ).pipe(Option.getOrElse(() => DateTime.nowUnsafe()));
-
-      const isEphemeral = Option.getOrElse(options.ephemeral, () => false);
-
-      const payload = yield* dispatchConversion(
-        options.value,
-        options.unit,
-        isEphemeral,
-        rateFetcher,
-        referenceUtc,
-      );
-
-      yield* responder.reply(payload);
-    }),
-});
-
-const convertHelpCommand = Command.make({
-  name: ConvertConstants.SUBCOMMAND_HELP,
-  description: "List all supported units, currencies, bases, timezones, and colors (ephemeral)",
-  ackPolicy: "Immediate",
-  options: {
-    category: CommandOption.string({
-      description: "Optional category to inspect (e.g. data_storage, color, currency, timezone)",
-      required: false,
-      autocomplete: true,
-    }),
-  },
-  autocomplete: {
-    category: ({ focused }) => Effect.succeed(ConvertHelp.suggestCategories(focused)),
-  },
-  handler: ({ options }) =>
-    Effect.gen(function* () {
-      const responder = yield* InitialResponder;
-      const help = ConvertHelp.render(options.category);
-
-      const payload = help.isError
-        ? buildErrorPayload(help.title, help.description)
-        : buildSuccessPayload(help.title, help.description, true);
-
-      yield* responder.reply(payload);
-    }),
-});
-
-const convertCommandGroup = CommandGroup.make({
-  name: ConvertConstants.COMMAND_NAME,
-  description: "Convert units, currencies, number bases (2-36), timezones, and colors",
-  integrationTypes: [
-    ApplicationIntegrationType.enums.GuildInstall,
-    ApplicationIntegrationType.enums.UserInstall,
-  ],
-  contexts: [
-    InteractionContextType.enums.Guild,
-    InteractionContextType.enums.BotDm,
-    InteractionContextType.enums.PrivateChannel,
-  ],
-  subcommands: [convertIndexCommand, convertHelpCommand],
-});
-
-export const ConvertPlugin = Plugin.make({
-  name: ConvertConstants.COMMAND_NAME,
-  routes: [convertCommandGroup],
-});
+export const ConvertDispatch = {
+  buildErrorPayload,
+  buildSuccessPayload,
+  dispatchConversion,
+};

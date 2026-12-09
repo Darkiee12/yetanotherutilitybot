@@ -1,6 +1,6 @@
 import { Effect, Match, Option, Schema } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
-import { YaubEnv } from "@/context";
+import { YaubEnv } from "@/services";
 import { GistConstants } from "@/commands/gist/constants";
 import { ToolAction } from "@/commands/gist/domain";
 import { GistPayloads } from "@/commands/gist/payloads";
