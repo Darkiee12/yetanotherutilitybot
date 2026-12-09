@@ -38,13 +38,6 @@ jobs:
         working-directory: worker
         run: bun install --frozen-lockfile --ignore-scripts
 
-      - name: Build Conducord dist (git dependency)
-        working-directory: worker
-        run: |
-          if [ ! -d node_modules/conducord/dist ]; then
-            (cd node_modules/conducord && bun install --frozen-lockfile && bun run build)
-          fi
-
       - name: Register Discord slash commands
         if: ${{ secrets.DISCORD_APPLICATION_ID != '' && secrets.DISCORD_BOT_TOKEN != '' }}
         working-directory: worker

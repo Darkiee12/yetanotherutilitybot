@@ -16,7 +16,7 @@
     "fmt:check": "oxfmt --check src tests scripts"
   },
   "dependencies": {
-    "conducord": "github:Darkiee12/conducord#36b97d0",
+    "conducord": "https://github.com/Darkiee12/conducord/releases/download/v0.4.0/conducord-0.4.0.tgz",
     "effecord": "github:Darkiee12/effecord#main",
     "effect": "^4.2.0"
   },

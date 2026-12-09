@@ -52,13 +52,6 @@ jobs:
         working-directory: worker
         run: ./node_modules/.bin/effect-tsgo patch --typescript --oxlint
 
-      - name: Build Conducord dist (git dependency)
-        working-directory: worker
-        run: |
-          if [ ! -d node_modules/conducord/dist ]; then
-            (cd node_modules/conducord && bun install --frozen-lockfile && bun run build)
-          fi
-
       - name: Typecheck
         working-directory: worker
         run: bun run typecheck
