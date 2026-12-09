@@ -55,7 +55,10 @@ export const botRoutes = [
   CommandGroup.fromMeta({
     name: "convert",
     meta: botGroupMeta0,
-    subcommands: [Command.bindName(botRoute22, "help"), Command.bindName(botRoute23, "index")],
+    subcommands: [
+      Command.bindName(botRoute22, "help"),
+      Command.bindName(botRoute23, "index"),
+    ],
   }),
   CommandGroup.fromMeta({
     name: "gist",

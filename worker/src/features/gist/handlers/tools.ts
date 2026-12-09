@@ -3,7 +3,7 @@ import type { MessageComponentInteraction } from "effecord/model/interaction";
 import { YaubEnv } from "@/services";
 import { GistConstants } from "@/features/gist/constants";
 import { ToolAction } from "@/features/gist/domain";
-import { GistPayloads } from "@/features/gist/payloads";
+import { GistPayloads } from "@/components/gist/payloads";
 import { GistCore } from "@/features/gist/wasm";
 import { HandlerContext } from "./context";
 import { ForkHandlers } from "./fork";

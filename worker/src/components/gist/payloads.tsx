@@ -27,10 +27,10 @@ import type {
 } from "effecord/rest";
 import { DiscordConstants } from "@/shared/constants";
 import { DiscordClient } from "@/shared/discord";
-import { GistConstants } from "./constants";
-import { CustomId } from "./custom-id";
-import type { InitDraftState, Principal } from "./domain";
-import { GistSurface } from "./surface";
+import { GistConstants } from "@/features/gist/constants";
+import { CustomId } from "@/features/gist/custom-id";
+import type { InitDraftState, Principal } from "@/features/gist/domain";
+import { GistSurface } from "@/features/gist/surface";
 import type {
   CardRender,
   CommitInspect,
@@ -41,7 +41,7 @@ import type {
   MetadataInspect,
   PrepareDraftResult,
   StaleConflict,
-} from "./wasm";
+} from "@/features/gist/wasm";
 
 const utf8Encoder = new TextEncoder();
 

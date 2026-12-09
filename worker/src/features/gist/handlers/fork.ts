@@ -9,7 +9,7 @@ import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "@/features/gist/constants";
 import { ForkDepth } from "@/features/gist/domain";
-import { GistPayloads } from "@/features/gist/payloads";
+import { GistPayloads } from "@/components/gist/payloads";
 import { GistSurface } from "@/features/gist/surface";
 import { GistCore } from "@/features/gist/wasm";
 import { HandlerContext, InteractionContextError } from "./context";

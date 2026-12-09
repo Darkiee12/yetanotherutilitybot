@@ -8,7 +8,7 @@ import { DiscordClient } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "@/features/gist/constants";
 import type { LogCommitOp, PositiveVersion } from "@/features/gist/domain";
-import { GistPayloads } from "@/features/gist/payloads";
+import { GistPayloads } from "@/components/gist/payloads";
 import { GistSurface } from "@/features/gist/surface";
 import { GistTransport } from "@/features/gist/transport";
 import { GistCore } from "@/features/gist/wasm";

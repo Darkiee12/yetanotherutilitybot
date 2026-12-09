@@ -1,11 +1,10 @@
 import type { RenderableMessagePayload } from "conducord";
 import { Effect, Option, String as Str } from "effect";
 import type { DateTime } from "effect";
-import { EmbedBuilder } from "effecord/builders";
+import { ConvertEmbeds } from "@/components/convert/embeds";
 import { BaseCatalog, BaseConversionOutcome, BaseConverter } from "./base";
 import { ColorCatalog, ColorConversionOutcome, ColorConverter } from "./color";
 import { ComplexCatalog, ComplexConversionOutcome, ComplexConverter } from "./complex";
-import { ConvertConstants } from "./constants";
 import { CurrencyCatalog, CurrencyConverter } from "./currency";
 import type { CurrencyRateFetcher } from "./currency";
 import { ConversionOutcome, ConvertEngine } from "./engine";
@@ -13,33 +12,6 @@ import { NumberFormatter } from "./format";
 import { PairParser, PairQuery } from "./parser";
 import { TimeZoneCatalog, TimeZoneConversionOutcome, TimeZoneConverter } from "./timezone";
 import { Units } from "./units";
-
-const buildErrorPayload = (title: string, description: string): RenderableMessagePayload => ({
-  embeds: [
-    EmbedBuilder.make({
-      title,
-      description,
-      color: ConvertConstants.EMBED_COLOR_ERROR,
-    }),
-  ],
-  ephemeral: true,
-});
-
-const buildSuccessPayload = (
-  title: string,
-  description: string,
-  isEphemeral: boolean,
-  embedColor: number = ConvertConstants.EMBED_COLOR_SUCCESS,
-): RenderableMessagePayload => ({
-  embeds: [
-    EmbedBuilder.make({
-      title,
-      description,
-      color: embedColor,
-    }),
-  ],
-  ephemeral: isEphemeral,
-});
 
 interface TokenDescriptor {
   readonly name: string;
@@ -74,27 +46,27 @@ const renderUnitOutcome = (
 ): RenderableMessagePayload =>
   ConversionOutcome.$match(outcome, {
     InvalidSyntax: ({ raw }) =>
-      buildErrorPayload(
+      ConvertEmbeds.error(
         "Invalid Conversion Format",
         `Could not parse \`${raw.slice(0, 80)}\`. Use \`from -> to\` (for example \`km -> mi\`, \`USD -> VND\`, \`hex -> int\`, \`hex -> dec\`, or \`ICT -> EST\`).`,
       ),
     UnknownUnit: ({ token }) =>
-      buildErrorPayload(
+      ConvertEmbeds.error(
         "Unknown Unit",
         `Unrecognized unit \`${token.slice(0, 40)}\`. Pick a pair from autocomplete or run \`/convert help\`.`,
       ),
     IncompatibleDimensions: ({ from, to }) =>
-      buildErrorPayload(
+      ConvertEmbeds.error(
         "Incompatible Units",
         `Cannot convert **${from.name}** (${from.dimension}) to **${to.name}** (${to.dimension}).`,
       ),
     InvalidValue: ({ input, from, to }) =>
-      buildErrorPayload(
+      ConvertEmbeds.error(
         "Invalid Input Value",
         `Cannot convert \`${NumberFormatter.format(input)}\` from **${from.name}** to **${to.name}** (division by zero or non-finite result).`,
       ),
     InvalidValueType: ({ raw, expected }) =>
-      buildErrorPayload(
+      ConvertEmbeds.error(
         "Invalid Value Type",
         `\`${raw.slice(0, 60)}\` is not a valid value. Expected ${expected}.`,
       ),
@@ -108,7 +80,7 @@ const renderUnitOutcome = (
           `1 ${from.symbol} = ${NumberFormatter.format(factor)} ${to.symbol}\n${legend}`,
       });
 
-      return buildSuccessPayload(equation, description, isEphemeral);
+      return ConvertEmbeds.success(equation, description, isEphemeral);
     },
   });
 
@@ -128,7 +100,7 @@ const dispatchPair = (
 
     if (Option.isNone(parsedNumber)) {
       return Effect.succeed(
-        buildErrorPayload(
+        ConvertEmbeds.error(
           "Invalid Value Type",
           `\`${rawValue.slice(0, 60)}\` is not a valid number for **${leftCurrency.value.name} -> ${rightCurrency.value.name}**. Expected a finite decimal number (e.g. \`100\`, \`19.99\`).`,
         ),
@@ -153,11 +125,11 @@ const dispatchPair = (
 
         const factorLine = `1 ${result.from.code} = ${NumberFormatter.format(result.rate)} ${result.to.code}`;
 
-        return buildSuccessPayload(title, `${factorLine}\n${legend}`, isEphemeral);
+        return ConvertEmbeds.success(title, `${factorLine}\n${legend}`, isEphemeral);
       }),
       Effect.catchTag("CurrencyFetchError", ({ reason }) =>
         Effect.succeed(
-          buildErrorPayload(
+          ConvertEmbeds.error(
             "Currency Rate Unavailable",
             `Could not fetch live exchange rate: ${reason}.`,
           ),
@@ -175,12 +147,12 @@ const dispatchPair = (
     return Effect.succeed(
       ColorConversionOutcome.$match(outcome, {
         InvalidValueType: ({ raw, from }) =>
-          buildErrorPayload(
+          ConvertEmbeds.error(
             "Invalid Value Type",
             `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** value. Examples: \`#5865F2\`, \`5793266\`, \`rgb(88, 101, 242)\`, \`hsl(235, 86%, 65%)\`, \`cmyk(64%, 58%, 0%, 5%)\`, \`oklch(0.585 0.204 273.5)\`.`,
           ),
         Success: ({ inputFormatted, outputFormatted, rgbInt, from, to }) =>
-          buildSuccessPayload(
+          ConvertEmbeds.success(
             ColorConverter.formatEquation(inputFormatted, outputFormatted),
             ColorConverter.formatLegend(from, to),
             isEphemeral,
@@ -199,12 +171,12 @@ const dispatchPair = (
     return Effect.succeed(
       ComplexConversionOutcome.$match(outcome, {
         InvalidValueType: ({ raw, from }) =>
-          buildErrorPayload(
+          ConvertEmbeds.error(
             "Invalid Value Type",
             `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** value. Use \`3+4i\` / \`3+4j\`, \`5 @ 45\`, \`5 < 45\`, \`5∠45°\`, \`5(cos 45° + i sin 45°)\`, or \`5e^(0.785i)\`.`,
           ),
         Success: ({ inputFormatted, outputFormatted, from, to }) =>
-          buildSuccessPayload(
+          ConvertEmbeds.success(
             ComplexConverter.formatEquation(inputFormatted, outputFormatted),
             ComplexConverter.formatLegend(from, to),
             isEphemeral,
@@ -222,12 +194,12 @@ const dispatchPair = (
     return Effect.succeed(
       BaseConversionOutcome.$match(outcome, {
         InvalidValueType: ({ raw, from, to }) =>
-          buildErrorPayload(
+          ConvertEmbeds.error(
             "Invalid Value Type",
             `\`${raw.slice(0, 60)}\` is not valid for **${from.name} -> ${to.name}**. Use valid digits for ${from.name} (Roman numerals support 1-3999).`,
           ),
         Success: ({ inputFormatted, outputFormatted, from, to }) =>
-          buildSuccessPayload(
+          ConvertEmbeds.success(
             BaseConverter.formatEquation(inputFormatted, outputFormatted, from, to),
             BaseConverter.formatLegend(from, to),
             isEphemeral,
@@ -254,12 +226,12 @@ const dispatchPair = (
     return Effect.succeed(
       TimeZoneConversionOutcome.$match(outcome, {
         InvalidValueType: ({ raw }) =>
-          buildErrorPayload(
+          ConvertEmbeds.error(
             "Invalid Value Type",
             `\`${raw.slice(0, 60)}\` is not a valid time or timestamp. Use \`now\`, \`14:30\`, \`9:30pm\`, \`2026-12-08 14:30\`, Unix seconds/ms, or \`<t:unix>\`.`,
           ),
         Success: ({ fromZoned, toZoned, from, to }) =>
-          buildSuccessPayload(
+          ConvertEmbeds.success(
             TimeZoneConverter.formatEquation(fromZoned, toZoned, from, to),
             TimeZoneConverter.formatDescription(fromZoned, toZoned, from, to),
             isEphemeral,
@@ -273,7 +245,7 @@ const dispatchPair = (
 
     if (Option.isNone(parsedNumber)) {
       return Effect.succeed(
-        buildErrorPayload(
+        ConvertEmbeds.error(
           "Invalid Value Type",
           `\`${rawValue.slice(0, 60)}\` is not a valid number for **${leftUnit.value.name} -> ${rightUnit.value.name}**. Expected a finite decimal number (e.g. \`42\`, \`3.14\`, \`1.5e-3\`).`,
         ),
@@ -294,7 +266,7 @@ const dispatchPair = (
 
   if (Option.isSome(leftDesc) && Option.isSome(rightDesc)) {
     return Effect.succeed(
-      buildErrorPayload(
+      ConvertEmbeds.error(
         "Incompatible Units",
         `Cannot convert **${leftDesc.value.name}** (${leftDesc.value.domain}) to **${rightDesc.value.name}** (${rightDesc.value.domain}).`,
       ),
@@ -336,7 +308,5 @@ const dispatchConversion = (
   });
 
 export const ConvertDispatch = {
-  buildErrorPayload,
-  buildSuccessPayload,
   dispatchConversion,
 };

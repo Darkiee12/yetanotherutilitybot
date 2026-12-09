@@ -5,7 +5,7 @@ import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "@/features/gist/constants";
 import type { DraftHash } from "@/features/gist/domain";
 import { GistLock, LockResponse } from "@/features/gist/lock";
-import { GistPayloads } from "@/features/gist/payloads";
+import { GistPayloads } from "@/components/gist/payloads";
 import { GistSurface } from "@/features/gist/surface";
 import { GistTransport, LockTransport } from "@/features/gist/transport";
 import { GistCore } from "@/features/gist/wasm";

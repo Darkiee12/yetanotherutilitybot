@@ -1,3 +1,4 @@
-export const apiRoutes = [] as const;
+export const apiRoutes = [
+] as const;
 
 export interface RpcContract {}

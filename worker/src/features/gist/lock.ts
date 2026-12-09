@@ -8,7 +8,7 @@ import { DiscordClient, WebhookExpiredError } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "./constants";
 import { GistAuth, PrincipalSchema } from "./domain";
-import { GistPayloads } from "./payloads";
+import { GistPayloads } from "@/components/gist/payloads";
 import { LockTransport, LockTransportSchema } from "./transport";
 import {
   type CardRender,

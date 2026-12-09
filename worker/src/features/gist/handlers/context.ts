@@ -19,7 +19,7 @@ import {
 } from "@/shared/discord";
 import { type DecompressionLimitError, Gzip, type GzipError } from "@/shared/gzip";
 import { GistConstants } from "@/features/gist/constants";
-import { GistPayloads } from "@/features/gist/payloads";
+import { GistPayloads } from "@/components/gist/payloads";
 
 export type NonPingInteraction = Exclude<
   Interaction,

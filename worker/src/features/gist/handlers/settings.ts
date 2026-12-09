@@ -10,7 +10,7 @@ import { AnchorToken } from "@/shared/anchor";
 import { GistConstants } from "@/features/gist/constants";
 import { GistAuth } from "@/features/gist/domain";
 import { GistLock, LockResponse } from "@/features/gist/lock";
-import { GistPayloads } from "@/features/gist/payloads";
+import { GistPayloads } from "@/components/gist/payloads";
 import { GistSurface } from "@/features/gist/surface";
 import { GistTransport, LockTransport } from "@/features/gist/transport";
 import { GistCore } from "@/features/gist/wasm";
