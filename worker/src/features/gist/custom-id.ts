@@ -1,4 +1,5 @@
-import { encodeCustomId } from "conducord";
+import { CustomId as ConducordCustomId, encodeCustomId } from "conducord";
+import type { ButtonCustomId, ModalCustomId, SelectCustomId } from "conducord";
 import { Effect, Option, Schema } from "effect";
 import { CommitHash, DraftHash, LogCommitOp, PositiveVersion } from "./domain";
 
@@ -57,37 +58,49 @@ export const GistActionCodecs = {
 const encodeSync = (routeKey: string, params: ReadonlyArray<string> = []): string =>
   Effect.runSync(encodeCustomId(routeKey, params));
 
+const encodeButton = (routeKey: string, params: ReadonlyArray<string> = []): ButtonCustomId =>
+  ConducordCustomId.unsafeButton(encodeSync(routeKey, params));
+
+const encodeStringSelect = (
+  routeKey: string,
+  params: ReadonlyArray<string> = [],
+): SelectCustomId<"string"> =>
+  ConducordCustomId.unsafeSelect<"string">(encodeSync(routeKey, params));
+
+const encodeModal = (routeKey: string, params: ReadonlyArray<string> = []): ModalCustomId =>
+  ConducordCustomId.unsafeModal(encodeSync(routeKey, params));
+
 export const CustomId = {
-  encodeNew: (): string => encodeSync(GistActionIds.NewModal),
-  encodeInitEditButton: (): string => encodeSync(GistActionIds.InitEditButton),
-  encodeInitEditModal: (): string => encodeSync(GistActionIds.InitEditModal),
-  encodeInitSettingButton: (): string => encodeSync(GistActionIds.InitSettingButton),
-  encodeInitSettingModal: (): string => encodeSync(GistActionIds.InitSettingModal),
-  encodeInitDiffButton: (): string => encodeSync(GistActionIds.InitDiffButton),
-  encodeInitCommitButton: (): string => encodeSync(GistActionIds.InitCommitButton),
-  encodeRevealButton: (): string => encodeSync(GistActionIds.RevealButton),
-  encodeRepostButton: (): string => encodeSync(GistActionIds.RepostButton),
-  encodeUpdateButton: (): string => encodeSync(GistActionIds.UpdateButton),
-  encodeUpdateModal: (originMsgId: string, baseHash: string): string =>
-    encodeSync(GistActionIds.UpdateModal, [originMsgId, baseHash]),
-  encodeEditAgainModal: (originMsgId: string, baseHash: string): string =>
-    encodeSync(GistActionIds.EditAgainModal, [originMsgId, baseHash]),
-  encodeEditAgain: (originMsgId: string, baseHash: string, draftHash: string): string =>
-    encodeSync(GistActionIds.EditAgain, [originMsgId, baseHash, draftHash]),
-  encodeDiff: (originMsgId: string, baseHash: string, draftHash: string): string =>
-    encodeSync(GistActionIds.Diff, [originMsgId, baseHash, draftHash]),
-  encodeCommit: (originMsgId: string, baseHash: string, draftHash: string): string =>
-    encodeSync(GistActionIds.Commit, [originMsgId, baseHash, draftHash]),
-  encodeLogPage: (page: number, originMsgId?: string): string =>
+  encodeNew: (): ModalCustomId => encodeModal(GistActionIds.NewModal),
+  encodeInitEditButton: (): ButtonCustomId => encodeButton(GistActionIds.InitEditButton),
+  encodeInitEditModal: (): ModalCustomId => encodeModal(GistActionIds.InitEditModal),
+  encodeInitSettingButton: (): ButtonCustomId => encodeButton(GistActionIds.InitSettingButton),
+  encodeInitSettingModal: (): ModalCustomId => encodeModal(GistActionIds.InitSettingModal),
+  encodeInitDiffButton: (): ButtonCustomId => encodeButton(GistActionIds.InitDiffButton),
+  encodeInitCommitButton: (): ButtonCustomId => encodeButton(GistActionIds.InitCommitButton),
+  encodeRevealButton: (): ButtonCustomId => encodeButton(GistActionIds.RevealButton),
+  encodeRepostButton: (): ButtonCustomId => encodeButton(GistActionIds.RepostButton),
+  encodeUpdateButton: (): ButtonCustomId => encodeButton(GistActionIds.UpdateButton),
+  encodeUpdateModal: (originMsgId: string, baseHash: string): ModalCustomId =>
+    encodeModal(GistActionIds.UpdateModal, [originMsgId, baseHash]),
+  encodeEditAgainModal: (originMsgId: string, baseHash: string): ModalCustomId =>
+    encodeModal(GistActionIds.EditAgainModal, [originMsgId, baseHash]),
+  encodeEditAgain: (originMsgId: string, baseHash: string, draftHash: string): ButtonCustomId =>
+    encodeButton(GistActionIds.EditAgain, [originMsgId, baseHash, draftHash]),
+  encodeDiff: (originMsgId: string, baseHash: string, draftHash: string): ButtonCustomId =>
+    encodeButton(GistActionIds.Diff, [originMsgId, baseHash, draftHash]),
+  encodeCommit: (originMsgId: string, baseHash: string, draftHash: string): ButtonCustomId =>
+    encodeButton(GistActionIds.Commit, [originMsgId, baseHash, draftHash]),
+  encodeLogPage: (page: number, originMsgId?: string): ButtonCustomId =>
     Option.match(Option.fromUndefinedOr(originMsgId), {
-      onNone: () => encodeSync(GistActionIds.LogOpen, [String(page)]),
-      onSome: (id) => encodeSync(GistActionIds.LogPage, [id, String(page)]),
+      onNone: () => encodeButton(GistActionIds.LogOpen, [String(page)]),
+      onSome: (id) => encodeButton(GistActionIds.LogPage, [id, String(page)]),
     }),
-  encodeLogSelect: (): string => encodeSync(GistActionIds.LogSelect),
-  encodeLogAction: (originMsgId: string, version: number, op: LogCommitOp): string =>
-    encodeSync(GistActionIds.LogAction, [originMsgId, String(version), op]),
-  encodeToolSelect: (): string => encodeSync(GistActionIds.ToolSelect),
-  encodeSettingButton: (): string => encodeSync(GistActionIds.SettingButton),
-  encodeSettingModal: (originMsgId: string): string =>
-    encodeSync(GistActionIds.SettingModal, [originMsgId]),
+  encodeLogSelect: (): SelectCustomId<"string"> => encodeStringSelect(GistActionIds.LogSelect),
+  encodeLogAction: (originMsgId: string, version: number, op: LogCommitOp): ButtonCustomId =>
+    encodeButton(GistActionIds.LogAction, [originMsgId, String(version), op]),
+  encodeToolSelect: (): SelectCustomId<"string"> => encodeStringSelect(GistActionIds.ToolSelect),
+  encodeSettingButton: (): ButtonCustomId => encodeButton(GistActionIds.SettingButton),
+  encodeSettingModal: (originMsgId: string): ModalCustomId =>
+    encodeModal(GistActionIds.SettingModal, [originMsgId]),
 } as const;

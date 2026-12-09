@@ -1,11 +1,21 @@
-import { Array as Arr, Match, Option, Result, Schema } from "effect";
-import { Components, EmbedBuilder, ModalBuilder } from "effecord/builders";
 import {
-  type ContainerChildComponent,
-  type Embed,
-  type MessageComponent,
-  type SelectDefaultValue,
-  type SelectOption,
+  ActionRow,
+  Button,
+  Container,
+  File,
+  Separator,
+  StringSelect,
+  TextDisplay,
+  Ui,
+} from "conducord/ui";
+import type { SelectOptionInput, UiNode } from "conducord/ui";
+import { Array as Arr, Effect, Match, Option, Schema } from "effect";
+import { Components, EmbedBuilder, ModalBuilder } from "effecord/builders";
+import type {
+  Embed,
+  MessageComponent,
+  SelectDefaultValue,
+  SelectOption,
 } from "effecord/model/message";
 import { RoleId } from "effecord/model/role";
 import { UserId } from "effecord/model/user";
@@ -76,44 +86,37 @@ const buildDmEditorOptions = (onlyMeDefault: boolean): readonly [SelectOption, S
   }),
 ];
 
-const TOOL_OPTIONS: readonly [
-  SelectOption,
-  SelectOption,
-  SelectOption,
-  SelectOption,
-  SelectOption,
-  SelectOption,
-] = [
-  Components.selectOption({
+const TOOL_OPTIONS: ReadonlyArray<SelectOptionInput> = [
+  {
     label: "Advance View",
     value: "adv",
     description: "Line-numbered view of HEAD",
-  }),
-  Components.selectOption({
+  },
+  {
     label: "Blame",
     value: "blm",
     description: "Line-by-line authorship history",
-  }),
-  Components.selectOption({
+  },
+  {
     label: "Metadata",
     value: "meta",
     description: "Stats, permissions, and top contributors",
-  }),
-  Components.selectOption({
+  },
+  {
     label: "Copy Raw Source",
     value: "raw",
     description: "V1 mobile-copyable source and file download",
-  }),
-  Components.selectOption({
+  },
+  {
     label: "Fork (Full History)",
     value: "fork_full",
     description: "Clone this gist with all commits as your own",
-  }),
-  Components.selectOption({
+  },
+  {
     label: "Fork (Latest Only)",
     value: "fork_shallow",
     description: "Shallow fork (depth=1) from latest commit only",
-  }),
+  },
 ];
 
 const decodeUserId = Schema.decodeSync(UserId);
@@ -126,10 +129,8 @@ const toSelectDefaultValue = (principal: Principal): SelectDefaultValue =>
     Match.exhaustive,
   );
 
-const buildContainer = (
-  children: ReadonlyArray<ContainerChildComponent>,
-  accentColor: number,
-): MessageComponent => Result.getOrThrow(Components.containerOf(children, { accentColor }));
+const serializeComponents = (node: UiNode): ReadonlyArray<MessageComponent> =>
+  Effect.runSync(Ui.serialize(node)).components;
 
 const wrapCodeblock = (lang: string, text: string): string => {
   const escaped = text.replaceAll("```", "`\u200b``");
@@ -138,59 +139,43 @@ const wrapCodeblock = (lang: string, text: string): string => {
 };
 
 const publicCard = (card: CardRender): MessageComponent => {
-  const updateBtn = Components.primaryButton({
-    customId: CustomId.encodeUpdateButton(),
-    label: "Update",
-    disabled: card.isReadOnly,
-  });
-
-  const logBtn = Components.secondaryButton({
-    customId: CustomId.encodeLogPage(0),
-    label: "Log",
-  });
-
-  const settingBtn = Components.secondaryButton({
-    customId: CustomId.encodeSettingButton(),
-    label: "Setting",
-  });
-
-  const repostBtn = Components.secondaryButton({
-    customId: CustomId.encodeRepostButton(),
-    label: "Repost",
-  });
-
-  const buttonRow = card.spoiler
-    ? Components.actionRow([
-        updateBtn,
-        Components.secondaryButton({
-          customId: CustomId.encodeRevealButton(),
-          label: "Reveal",
-        }),
-        logBtn,
-        settingBtn,
-        repostBtn,
-      ])
-    : Components.actionRow([updateBtn, logBtn, settingBtn, repostBtn]);
-
-  return buildContainer(
-    [
-      Components.textDisplay(card.headerText),
-      Components.textDisplay(card.bodyText),
-      Components.smallSeparator({ divider: true }),
-      buttonRow,
-      Components.actionRow(
-        Components.stringSelect({
-          customId: CustomId.encodeToolSelect(),
-          placeholder: "Inspect & Tools...",
-          options: TOOL_OPTIONS,
-        }),
-      ),
-      Components.file(Components.attachmentMedia(GistConstants.HISTORY_FILENAME), {
-        spoiler: true,
-      }),
-    ],
-    GistConstants.ACCENT_PUBLIC_CARD,
+  const components = serializeComponents(
+    <Container accentColor={GistConstants.ACCENT_PUBLIC_CARD}>
+      <TextDisplay>{card.headerText}</TextDisplay>
+      <TextDisplay>{card.bodyText}</TextDisplay>
+      <Separator divider spacing="small" />
+      <ActionRow>
+        <Button
+          style="primary"
+          customId={CustomId.encodeUpdateButton()}
+          label="Update"
+          disabled={card.isReadOnly}
+        />
+        {card.spoiler ? (
+          <Button style="secondary" customId={CustomId.encodeRevealButton()} label="Reveal" />
+        ) : null}
+        <Button style="secondary" customId={CustomId.encodeLogPage(0)} label="Log" />
+        <Button style="secondary" customId={CustomId.encodeSettingButton()} label="Setting" />
+        <Button style="secondary" customId={CustomId.encodeRepostButton()} label="Repost" />
+      </ActionRow>
+      <ActionRow>
+        <StringSelect
+          customId={CustomId.encodeToolSelect()}
+          placeholder="Inspect & Tools..."
+          options={TOOL_OPTIONS}
+        />
+      </ActionRow>
+      <File url={`attachment://${GistConstants.HISTORY_FILENAME}`} spoiler />
+    </Container>,
   );
+
+  const first = components[0];
+
+  if (first === undefined) {
+    throw new Error("Expected publicCard Container component");
+  }
+
+  return first;
 };
 
 const publicCardPatchBody = (card: CardRender): EditMessageBody => ({
@@ -271,39 +256,30 @@ const initCardComponents = (state: InitDraftState): ReadonlyArray<MessageCompone
 
   const accent = hasContent ? GistConstants.ACCENT_PREVIEW : GistConstants.ACCENT_INFO;
 
-  return [
-    buildContainer(
-      [
-        Components.textDisplay(header),
-        Components.textDisplay(body),
-        Components.smallSeparator({ divider: true }),
-        Components.actionRow([
-          Components.successButton({
-            customId: CustomId.encodeInitCommitButton(),
-            label: "Commit",
-            disabled: !hasContent,
-          }),
-          Components.secondaryButton({
-            customId: CustomId.encodeInitDiffButton(),
-            label: "Diff",
-            disabled: !hasContent,
-          }),
-          Components.primaryButton({
-            customId: CustomId.encodeInitEditButton(),
-            label: "Edit",
-          }),
-          Components.secondaryButton({
-            customId: CustomId.encodeInitSettingButton(),
-            label: "Settings",
-          }),
-        ]),
-        Components.file(Components.attachmentMedia(GistConstants.INIT_FILENAME), {
-          spoiler: true,
-        }),
-      ],
-      accent,
-    ),
-  ];
+  return serializeComponents(
+    <Container accentColor={accent}>
+      <TextDisplay>{header}</TextDisplay>
+      <TextDisplay>{body}</TextDisplay>
+      <Separator divider spacing="small" />
+      <ActionRow>
+        <Button
+          style="success"
+          customId={CustomId.encodeInitCommitButton()}
+          label="Commit"
+          disabled={!hasContent}
+        />
+        <Button
+          style="secondary"
+          customId={CustomId.encodeInitDiffButton()}
+          label="Diff"
+          disabled={!hasContent}
+        />
+        <Button style="primary" customId={CustomId.encodeInitEditButton()} label="Edit" />
+        <Button style="secondary" customId={CustomId.encodeInitSettingButton()} label="Settings" />
+      </ActionRow>
+      <File url={`attachment://${GistConstants.INIT_FILENAME}`} spoiler />
+    </Container>,
+  );
 };
 
 const initEditModal = (state: InitDraftState): ModalBuilder => {
@@ -352,7 +328,7 @@ const initEditModal = (state: InitDraftState): ModalBuilder => {
       }),
   });
 
-  const modal = ModalBuilder.empty()
+  return ModalBuilder.empty()
     .customId(CustomId.encodeInitEditModal())
     .title(modalTitle)
     .label({
@@ -363,8 +339,6 @@ const initEditModal = (state: InitDraftState): ModalBuilder => {
       label: "Commit Message",
       component: messageInput,
     });
-
-  return modal;
 };
 
 const initSettingsModal = (state: InitDraftState, surface: GistSurface): ModalBuilder => {
@@ -430,7 +404,7 @@ const initSettingsModal = (state: InitDraftState, surface: GistSurface): ModalBu
     },
   );
 
-  const modal = ModalBuilder.empty()
+  return ModalBuilder.empty()
     .customId(CustomId.encodeInitSettingModal())
     .title("New Gist Settings")
     .label({
@@ -481,8 +455,6 @@ const initSettingsModal = (state: InitDraftState, surface: GistSurface): ModalBu
         ],
       }),
     });
-
-  return modal;
 };
 
 const newModal = (surface: GistSurface): ModalBuilder => {
@@ -510,7 +482,7 @@ const newModal = (surface: GistSurface): ModalBuilder => {
     }),
   });
 
-  const modal = ModalBuilder.empty()
+  return ModalBuilder.empty()
     .customId(CustomId.encodeNew())
     .title("Create New Gist")
     .label({
@@ -551,8 +523,6 @@ const newModal = (surface: GistSurface): ModalBuilder => {
         placeholder: "Paste or write your gist content...",
       }),
     });
-
-  return modal;
 };
 
 const updateModal = (params: {
@@ -570,7 +540,7 @@ const updateModal = (params: {
       ? CustomId.encodeEditAgainModal(params.originMsgId, params.baseHash)
       : CustomId.encodeUpdateModal(params.originMsgId, params.baseHash);
 
-  const modal = ModalBuilder.empty()
+  return ModalBuilder.empty()
     .customId(customId)
     .title(modalTitle)
     .label({
@@ -592,8 +562,6 @@ const updateModal = (params: {
         placeholder: "Describe your change",
       }),
     });
-
-  return modal;
 };
 
 const settingsModal = (
@@ -640,7 +608,7 @@ const settingsModal = (
     }),
   });
 
-  const modal = ModalBuilder.empty()
+  return ModalBuilder.empty()
     .customId(CustomId.encodeSettingModal(originMsgId))
     .title("Gist Settings")
     .label({
@@ -691,8 +659,6 @@ const settingsModal = (
         ],
       }),
     });
-
-  return modal;
 };
 
 const draftPreviewComponents = (
@@ -711,33 +677,31 @@ const draftPreviewComponents = (
 
   const accent = draft.headMoved ? GistConstants.ACCENT_WARNING : GistConstants.ACCENT_PREVIEW;
 
-  return [
-    buildContainer(
-      [
-        Components.textDisplay(header),
-        Components.textDisplay(draft.renderedBody),
-        Components.smallSeparator({ divider: true }),
-        Components.actionRow([
-          Components.successButton({
-            customId: CustomId.encodeCommit(originMsgId, draft.baseHash, draft.draftHash),
-            label: "Commit",
-          }),
-          Components.secondaryButton({
-            customId: CustomId.encodeDiff(originMsgId, draft.baseHash, draft.draftHash),
-            label: "Diff",
-          }),
-          Components.primaryButton({
-            customId: CustomId.encodeEditAgain(originMsgId, draft.baseHash, draft.draftHash),
-            label: "Edit Again",
-          }),
-        ]),
-        Components.file(Components.attachmentMedia(GistConstants.DRAFT_FILENAME), {
-          spoiler: true,
-        }),
-      ],
-      accent,
-    ),
-  ];
+  return serializeComponents(
+    <Container accentColor={accent}>
+      <TextDisplay>{header}</TextDisplay>
+      <TextDisplay>{draft.renderedBody}</TextDisplay>
+      <Separator divider spacing="small" />
+      <ActionRow>
+        <Button
+          style="success"
+          customId={CustomId.encodeCommit(originMsgId, draft.baseHash, draft.draftHash)}
+          label="Commit"
+        />
+        <Button
+          style="secondary"
+          customId={CustomId.encodeDiff(originMsgId, draft.baseHash, draft.draftHash)}
+          label="Diff"
+        />
+        <Button
+          style="primary"
+          customId={CustomId.encodeEditAgain(originMsgId, draft.baseHash, draft.draftHash)}
+          label="Edit Again"
+        />
+      </ActionRow>
+      <File url={`attachment://${GistConstants.DRAFT_FILENAME}`} spoiler />
+    </Container>,
+  );
 };
 
 const revertPreviewComponents = (
@@ -759,29 +723,26 @@ const revertPreviewComponents = (
     `Message: \`${revertMsg}\` | Expires after ${GistConstants.EPHEMERAL_TTL_MINUTES} minutes.`,
   ].join("\n");
 
-  return [
-    buildContainer(
-      [
-        Components.textDisplay(header),
-        Components.textDisplay(renderedBody),
-        Components.smallSeparator({ divider: true }),
-        Components.actionRow([
-          Components.successButton({
-            customId: CustomId.encodeCommit(originMsgId, commit.headHash, draftHash),
-            label: "Commit",
-          }),
-          Components.secondaryButton({
-            customId: CustomId.encodeDiff(originMsgId, commit.headHash, draftHash),
-            label: "Diff",
-          }),
-        ]),
-        Components.file(Components.attachmentMedia(GistConstants.DRAFT_FILENAME), {
-          spoiler: true,
-        }),
-      ],
-      GistConstants.ACCENT_PREVIEW,
-    ),
-  ];
+  return serializeComponents(
+    <Container accentColor={GistConstants.ACCENT_PREVIEW}>
+      <TextDisplay>{header}</TextDisplay>
+      <TextDisplay>{renderedBody}</TextDisplay>
+      <Separator divider spacing="small" />
+      <ActionRow>
+        <Button
+          style="success"
+          customId={CustomId.encodeCommit(originMsgId, commit.headHash, draftHash)}
+          label="Commit"
+        />
+        <Button
+          style="secondary"
+          customId={CustomId.encodeDiff(originMsgId, commit.headHash, draftHash)}
+          label="Diff"
+        />
+      </ActionRow>
+      <File url={`attachment://${GistConstants.DRAFT_FILENAME}`} spoiler />
+    </Container>,
+  );
 };
 
 const logPageComponents = (
@@ -789,151 +750,138 @@ const logPageComponents = (
   log: LogPage,
   includeAnchorFile: boolean = false,
 ): ReadonlyArray<MessageComponent> => {
-  const selectOptions: ReadonlyArray<SelectOption> = Arr.map(log.entries, (entry) =>
-    Components.selectOption({
-      label: `v${entry.version} (${entry.hash}) — ${entry.message}`.slice(0, 100),
-      value: `${originMsgId}:${entry.version}`,
-      description: `by ${entry.authorName} (+${entry.added}/-${entry.removed})`.slice(0, 100),
-    }),
-  );
+  const selectOptions: ReadonlyArray<SelectOptionInput> = Arr.map(log.entries, (entry) => ({
+    label: `v${entry.version} (${entry.hash}) — ${entry.message}`.slice(0, 100),
+    value: `${originMsgId}:${entry.version}`,
+    description: `by ${entry.authorName} (+${entry.added}/-${entry.removed})`.slice(0, 100),
+  }));
 
   const prevDisabled = log.page <= 0;
   const nextDisabled = log.page + 1 >= log.totalPages;
 
-  const children: Array<ContainerChildComponent> = [
-    Components.textDisplay(log.formattedText),
-    Components.smallSeparator({ divider: true }),
-  ];
-
-  if (selectOptions.length > 0) {
-    const select = Result.getOrThrow(
-      Components.stringSelectOf({
-        customId: CustomId.encodeLogSelect(),
-        placeholder: "Inspect a commit...",
-        options: selectOptions,
-      }),
-    );
-
-    children.push(Components.actionRow(select));
-  }
-
-  children.push(
-    Components.actionRow([
-      Components.secondaryButton({
-        customId: CustomId.encodeLogPage(Math.max(0, log.page - 1), originMsgId),
-        label: "Previous",
-        disabled: prevDisabled,
-      }),
-      Components.secondaryButton({
-        customId: CustomId.encodeLogPage(log.page + 1, originMsgId),
-        label: "Next",
-        disabled: nextDisabled,
-      }),
-    ]),
+  return serializeComponents(
+    <Container accentColor={GistConstants.ACCENT_INFO}>
+      <TextDisplay>{log.formattedText}</TextDisplay>
+      <Separator divider spacing="small" />
+      {selectOptions.length > 0 ? (
+        <ActionRow>
+          <StringSelect
+            customId={CustomId.encodeLogSelect()}
+            placeholder="Inspect a commit..."
+            options={selectOptions}
+          />
+        </ActionRow>
+      ) : null}
+      <ActionRow>
+        <Button
+          style="secondary"
+          customId={CustomId.encodeLogPage(Math.max(0, log.page - 1), originMsgId)}
+          label="Previous"
+          disabled={prevDisabled}
+        />
+        <Button
+          style="secondary"
+          customId={CustomId.encodeLogPage(log.page + 1, originMsgId)}
+          label="Next"
+          disabled={nextDisabled}
+        />
+      </ActionRow>
+      {includeAnchorFile ? (
+        <File url={`attachment://${GistConstants.ANCHOR_FILENAME}`} spoiler />
+      ) : null}
+    </Container>,
   );
-
-  if (includeAnchorFile) {
-    children.push(
-      Components.file(Components.attachmentMedia(GistConstants.ANCHOR_FILENAME), {
-        spoiler: true,
-      }),
-    );
-  }
-
-  return [buildContainer(children, GistConstants.ACCENT_INFO)];
 };
 
 const commitInspectorComponents = (
   originMsgId: string,
   commit: CommitInspect,
   includeAnchorFile: boolean = false,
-): ReadonlyArray<MessageComponent> => {
-  const children: Array<ContainerChildComponent> = [
-    Components.textDisplay(commit.formattedText),
-    Components.smallSeparator({ divider: true }),
-    Components.actionRow([
-      Components.secondaryButton({
-        customId: CustomId.encodeLogAction(originMsgId, commit.version, "snap"),
-        label: "View Snapshot",
-      }),
-      Components.secondaryButton({
-        customId: CustomId.encodeLogAction(originMsgId, commit.version, "dprev"),
-        label: "Diff vs Prev",
-        disabled: commit.version <= 1,
-      }),
-      Components.secondaryButton({
-        customId: CustomId.encodeLogAction(originMsgId, commit.version, "dhead"),
-        label: "Diff vs HEAD",
-        disabled: commit.version === commit.headVersion,
-      }),
-      Components.primaryButton({
-        customId: CustomId.encodeLogAction(originMsgId, commit.version, "rev"),
-        label: `Revert to v${commit.version}`,
-      }),
-      Components.secondaryButton({
-        customId: CustomId.encodeLogAction(originMsgId, commit.version, "frk"),
-        label: `Fork at v${commit.version}`,
-      }),
-    ]),
-  ];
-
-  if (includeAnchorFile) {
-    children.push(
-      Components.file(Components.attachmentMedia(GistConstants.ANCHOR_FILENAME), {
-        spoiler: true,
-      }),
-    );
-  }
-
-  return [buildContainer(children, GistConstants.ACCENT_INFO)];
-};
+): ReadonlyArray<MessageComponent> =>
+  serializeComponents(
+    <Container accentColor={GistConstants.ACCENT_INFO}>
+      <TextDisplay>{commit.formattedText}</TextDisplay>
+      <Separator divider spacing="small" />
+      <ActionRow>
+        <Button
+          style="secondary"
+          customId={CustomId.encodeLogAction(originMsgId, commit.version, "snap")}
+          label="View Snapshot"
+        />
+        <Button
+          style="secondary"
+          customId={CustomId.encodeLogAction(originMsgId, commit.version, "dprev")}
+          label="Diff vs Prev"
+          disabled={commit.version <= 1}
+        />
+        <Button
+          style="secondary"
+          customId={CustomId.encodeLogAction(originMsgId, commit.version, "dhead")}
+          label="Diff vs HEAD"
+          disabled={commit.version === commit.headVersion}
+        />
+        <Button
+          style="primary"
+          customId={CustomId.encodeLogAction(originMsgId, commit.version, "rev")}
+          label={`Revert to v${commit.version}`}
+        />
+        <Button
+          style="secondary"
+          customId={CustomId.encodeLogAction(originMsgId, commit.version, "frk")}
+          label={`Fork at v${commit.version}`}
+        />
+      </ActionRow>
+      {includeAnchorFile ? (
+        <File url={`attachment://${GistConstants.ANCHOR_FILENAME}`} spoiler />
+      ) : null}
+    </Container>,
+  );
 
 const ephemeralNoticeComponents = (
   heading: string,
   body: string,
   accentColor: number = GistConstants.ACCENT_INFO,
-): ReadonlyArray<MessageComponent> => [
-  buildContainer(
-    [Components.textDisplay(`### ${heading}`), Components.textDisplay(body)],
-    accentColor,
-  ),
-];
+): ReadonlyArray<MessageComponent> =>
+  serializeComponents(
+    <Container accentColor={accentColor}>
+      <TextDisplay>{`### ${heading}`}</TextDisplay>
+      <TextDisplay>{body}</TextDisplay>
+    </Container>,
+  );
 
-const helpComponents = (): ReadonlyArray<MessageComponent> => [
-  buildContainer(
-    [
-      Components.textDisplay("### Gist — Collaborative Version-Controlled Gists"),
-      Components.textDisplay(
-        [
+const helpComponents = (): ReadonlyArray<MessageComponent> =>
+  serializeComponents(
+    <Container accentColor={GistConstants.ACCENT_INFO}>
+      <TextDisplay>### Gist — Collaborative Version-Controlled Gists</TextDisplay>
+      <TextDisplay>
+        {[
           "**Commands**",
           "- `/gist new` — Initializes an empty staging card (`git init`). Use **Edit** and **Settings** to configure content, title, syntax extension, deadline, editors, and policy, preview your **Diff**, then click **Commit** to publish.",
           "- `/gist fork <message_url> [depth]` — Clones an existing gist as your own with `full` history (default) or `shallow` (`depth=1`, latest commit only). In DMs or User-Install servers, use **Inspect & Tools → Fork** directly on the card.",
           "- `/gist help` — Shows this private guide.",
-        ].join("\n"),
-      ),
-      Components.smallSeparator({ divider: true }),
-      Components.textDisplay(
-        [
+        ].join("\n")}
+      </TextDisplay>
+      <Separator divider spacing="small" />
+      <TextDisplay>
+        {[
           "**Gist Policy & Card Controls**",
           "- **Editable** — Controls whether new commits are allowed. Creators and moderators can toggle this anytime in **Setting**.",
           "- **Spoiler** — Hides public card content behind a private **Reveal** button. Set during creation and **cannot be changed afterward** (also preserved on forks).",
           "- **Update / Log / Setting / Repost** — Propose edits with live diff previews, browse commit history/snapshots/reverts (or **Fork at vN** directly from any historical commit), manage permissions, or repost a fresh copy of the card.",
           "- **Inspect & Tools** — View line-numbered **Advance View**, line-by-line **Blame**, **Metadata**, mobile-friendly **Copy Raw Source**, or **Fork**.",
-        ].join("\n"),
-      ),
-      Components.smallSeparator({ divider: true }),
-      Components.textDisplay(
-        [
+        ].join("\n")}
+      </TextDisplay>
+      <Separator divider spacing="small" />
+      <TextDisplay>
+        {[
           "**Privacy & Zero-Storage Guarantee**",
           "This bot stores **zero** gist data on any external server. No database, KV, D1, R2, or Durable Object persistent storage is used.",
           "- All gist content, commit history, and metadata live exclusively inside the `history.gistcord` file attached to your Discord message (and temporary `init.gistcord` / `draft.gistcord` files on ephemeral previews).",
           "- The Cloudflare Worker only processes bytes in memory during each interaction. An in-memory Durable Object lock is used solely to serialize concurrent edits and holds no persistent state.",
-        ].join("\n"),
-      ),
-    ],
-    GistConstants.ACCENT_INFO,
-  ),
-];
+        ].join("\n")}
+      </TextDisplay>
+    </Container>,
+  );
 
 export interface EmbedWithFilesPayload {
   readonly embeds: ReadonlyArray<Embed>;

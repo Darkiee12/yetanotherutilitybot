@@ -23,6 +23,7 @@ export default defineConfig({
     "tools/oxlint/anti-slop/**",
   ],
   jsPlugins: [
+    { name: "conducord", specifier: "conducord/lint" },
     { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
     {
       name: "anti-slop-effect",
@@ -30,6 +31,11 @@ export default defineConfig({
     },
   ],
   rules: {
+    "conducord/no-invalid-child": "error",
+    "conducord/max-action-row-children": "error",
+    "conducord/max-top-level-rows": "error",
+    "conducord/no-v2-with-content": "error",
+    "conducord/no-duplicate-static-custom-id": "error",
     "oxc/no-accumulating-spread": "error",
     "eslint/curly": "error",
     "eslint/eqeqeq": "error",
