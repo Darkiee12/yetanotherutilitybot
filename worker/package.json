@@ -18,7 +18,7 @@
     "sync": "conducord sync --app src/index.ts"
   },
   "dependencies": {
-    "conducord": "https://github.com/Darkiee12/conducord/releases/download/v0.4.1-rc.6/conducord-0.4.1-rc.6.tgz",
+    "conducord": "https://github.com/Darkiee12/conducord/releases/download/v0.4.1/conducord-0.4.1.tgz",
     "effecord": "github:Darkiee12/effecord#main",
     "effect": "^4.2.0"
   },
