@@ -1,15 +1,9 @@
 import { Array as Arr, Data, Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, type HttpBody } from "effect/http";
 import { ApplicationId } from "effecord/model/application";
 import { ChannelId } from "effecord/model/channel";
 import { InteractionToken } from "effecord/model/interaction";
-import {
-  ComponentType,
-  type ContainerChildComponent,
-  type Message,
-  type MessageComponent,
-  MessageId,
-} from "effecord/model/message";
+import { ComponentType, type Message, MessageId } from "effecord/model/message";
 import {
   CreateInteractionResponseBody,
   DiscordApiError,
@@ -82,6 +76,7 @@ const makeRestLayer = (params: {
 
 type DiscordLayerError =
   | RestExecutionError
+  | HttpBody.HttpBodyError
   | InvalidRestOptionsError
   | InvalidGlobalRateLimitError
   | InvalidRequestLimitError
@@ -173,8 +168,15 @@ const parseAttachmentIdFromUrl = (url: string): Option.Option<string> => {
   );
 };
 
+type MessageComponent = NonNullable<Message["components"]>[number];
+
+type MessageContainerChild = Extract<
+  MessageComponent,
+  { readonly type: typeof ComponentType.enums.Container }
+>["components"][number];
+
 const findFileInContainerChildren = (
-  children: ReadonlyArray<ContainerChildComponent>,
+  children: ReadonlyArray<MessageContainerChild>,
   expectedName: string,
 ): Option.Option<ExtractedAttachment> =>
   Arr.findFirst(children, (child) => {
@@ -204,7 +206,7 @@ const findFileInContainerChildren = (
   });
 
 const findFileInComponents = (
-  components: ReadonlyArray<MessageComponent>,
+  components: NonNullable<Message["components"]>,
   expectedName: string,
 ): Option.Option<ExtractedAttachment> =>
   Arr.findFirst(components, (component) => {

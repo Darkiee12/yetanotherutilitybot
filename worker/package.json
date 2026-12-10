@@ -1,22 +1,25 @@
 {
   "name": "yaub-worker",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build:wasm": "bash ../scripts/build-wasm.sh",
-    "dev": "bun --env-file=.dev.vars run register && wrangler dev",
+    "dev": "conducord dev --target worker",
     "deploy": "bun --env-file=.dev.vars run register && wrangler deploy",
-    "typecheck": "effect-tsgo tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.ts src tests",
-    "test": "bun test",
+    "test": "bun test tests/",
     "register": "bun run scripts/register-commands.ts",
     "deploy:dry": "wrangler deploy --dry-run",
-    "fmt": "oxfmt",
-    "fmt:check": "oxfmt --check"
+    "fmt": "oxfmt src tests scripts",
+    "fmt:check": "oxfmt --check src tests scripts",
+    "generate": "conducord generate",
+    "sync": "conducord sync --app src/index.ts"
   },
   "dependencies": {
-    "effecord": "github:Darkiee12/Effecord#26d9e6b769e1882ee1365fbb3b91c10541431714",
+    "conducord": "https://github.com/Darkiee12/conducord/releases/download/v0.4.1/conducord-0.4.1.tgz",
+    "effecord": "github:Darkiee12/effecord#main",
     "effect": "^4.2.0"
   },
   "devDependencies": {

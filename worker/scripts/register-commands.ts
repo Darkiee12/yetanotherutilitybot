@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from "effect";
 import { CreateApplicationCommandBody } from "effecord/rest";
-import { botRegistry } from "@/index";
+import { yaubApp } from "@/index";
 import { DiscordConstants } from "@/shared/constants";
 
 const encodeCommandsJson = Schema.encodeEffect(
@@ -14,12 +14,14 @@ const program = Effect.gen(function* () {
   const appIdOpt = readEnv("DISCORD_APPLICATION_ID");
   const botTokenOpt = readEnv("DISCORD_BOT_TOKEN");
   const guildIdOpt = readEnv("DISCORD_GUILD_ID");
+
   const apiBase = Option.getOrElse(
     readEnv("DISCORD_API_BASE"),
     () => DiscordConstants.API_BASE_DEFAULT,
   );
 
   const creds = Option.all({ appId: appIdOpt, botToken: botTokenOpt });
+
   if (Option.isNone(creds)) {
     throw new Error("DISCORD_APPLICATION_ID and DISCORD_BOT_TOKEN are required.");
   }
@@ -29,7 +31,9 @@ const program = Effect.gen(function* () {
     onSome: (guildId) => `${apiBase}/applications/${creds.value.appId}/guilds/${guildId}/commands`,
   });
 
-  const payload = yield* encodeCommandsJson(botRegistry.allCommandDefinitions);
+  const commands = yaubApp.registry.toApplicationCommands();
+  const payload = yield* encodeCommandsJson(commands);
+
   const response = yield* Effect.tryPromise({
     try: () =>
       fetch(endpoint, {
@@ -52,7 +56,7 @@ const program = Effect.gen(function* () {
     throw new Error(`Discord API ${response.status}: ${body}`);
   }
 
-  console.log(`Registered ${botRegistry.allCommandDefinitions.length} command(s) to ${endpoint}.`);
+  console.log(`Registered ${commands.length} command(s) to ${endpoint}.`);
 });
 
 Effect.runPromise(program).catch((err) => {

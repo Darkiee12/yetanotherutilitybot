@@ -1,0 +1,81 @@
+name: Deploy & Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy Worker & Publish Release
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install worker dependencies
+        working-directory: worker
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Generate Conducord route manifests
+        working-directory: worker
+        run: bun run generate
+
+      - name: Register Discord slash commands
+        if: ${{ secrets.DISCORD_APPLICATION_ID != '' && secrets.DISCORD_BOT_TOKEN != '' }}
+        working-directory: worker
+        env:
+          DISCORD_APPLICATION_ID: ${{ secrets.DISCORD_APPLICATION_ID }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
+        run: bun run register
+
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          packageManager: bun
+
+      - name: Create version tag & GitHub Release if new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(bun -e 'const pkg = await Bun.file("worker/package.json").json(); console.log(pkg.version);')
+          TAG="v${VERSION}"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists; skipping release creation."
+            exit 0
+          fi
+          NOTES=$(awk -v ver="## [${VERSION}]" '
+            index($0, ver) == 1 { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md)
+          if [ -z "$NOTES" ]; then
+            gh release create "$TAG" --target "${{ github.sha }}" --title "$TAG" --generate-notes
+          else
+            gh release create "$TAG" --target "${{ github.sha }}" --title "$TAG" --notes "$NOTES"
+          fi

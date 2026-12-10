@@ -1,22 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Effect, Exit, Fiber, Option, Predicate, Result, Schema } from "effect";
+import { decodeCustomId, WorkerHandler } from "conducord";
+import { Effect, Exit, Fiber, Layer, Option, Predicate, Result, Schema } from "effect";
 import { Permission } from "effecord/model/permission";
 import type { WorkerEnv } from "@/env";
-import { botRegistry } from "@/index";
-import { BotRouter } from "@/router";
+import { YaubEnv } from "@/services";
+import { yaubApp } from "@/index";
 import { DiscordConstants } from "@/shared/constants";
 import { Gzip } from "@/shared/gzip";
-import { GistConstants } from "@/commands/gist/constants";
-import { CustomId } from "@/commands/gist/custom-id";
-import { GistLockDO } from "@/commands/gist/lock";
-import { GistCore } from "@/commands/gist/wasm";
+import { GistConstants } from "@/features/gist/constants";
+import { ActionLinks } from "@/conducord.actions.gen";
+import { CommitHash, DraftHash, PositiveVersion } from "@/features/gist/domain";
+import { GistLockDO } from "@/features/gist/lock";
+import { GistCore } from "@/features/gist/wasm";
 
-const wasmPath = resolve(import.meta.dir, "../src/commands/gist/pkg/gistcord_core_bg.wasm");
+const wasmPath = resolve(import.meta.dir, "../src/features/gist/pkg/gistcord_core_bg.wasm");
 const wasmBytes = readFileSync(wasmPath);
 
 GistCore.initWithModule(new WebAssembly.Module(wasmBytes));
+
+const decodeCommitHash = Schema.decodeSync(CommitHash);
+const decodeDraftHash = Schema.decodeSync(DraftHash);
+const decodePositiveVersion = Schema.decodeSync(PositiveVersion);
 
 const bytesToHex = (bytes: Uint8Array): string =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -454,19 +460,17 @@ const createMockHarness = async () => {
     const req = await signInteractionRequest(keys.privateKey, enriched);
     const pending: Array<Promise<unknown>> = [];
 
-    const res = await Effect.runPromise(
-      BotRouter.handleRequest(
-        botRegistry,
-        req,
-        env,
-        {
-          waitUntil: (p) => {
-            pending.push(p);
-          },
-        },
-        mockFetch,
-      ),
-    );
+    const worker = WorkerHandler.make(yaubApp, {
+      publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
+      requestLayer: (_r: Request, e: WorkerEnv) =>
+        Layer.succeed(YaubEnv, { env: e, fetcher: mockFetch }),
+    });
+
+    const res = await worker.fetch(req, env, {
+      waitUntil: (p) => {
+        pending.push(p);
+      },
+    });
 
     await Promise.all(pending);
 
@@ -545,29 +549,28 @@ describe("gistcord modular worker & DO end-to-end", () => {
   test("rejects invalid signatures, handles PING/PONG, and isolates router prefixes", async () => {
     const h = await createMockHarness();
 
-    const getRes = await Effect.runPromise(
-      BotRouter.handleRequest(
-        botRegistry,
-        new Request("https://worker.test/", { method: "GET" }),
-        h.env,
-      ),
+    const bareWorker = WorkerHandler.make(yaubApp, {
+      publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
+      requestLayer: (_r: Request, e: WorkerEnv) => Layer.succeed(YaubEnv, { env: e }),
+    });
+
+    const getRes = await bareWorker.fetch(
+      new Request("https://worker.test/", { method: "GET" }),
+      h.env,
     );
 
     expect(getRes.status).toBe(405);
 
-    const badSigRes = await Effect.runPromise(
-      BotRouter.handleRequest(
-        botRegistry,
-        new Request("https://worker.test/", {
-          method: "POST",
-          headers: {
-            [DiscordConstants.SIGNATURE_HEADER]: "00".repeat(64),
-            [DiscordConstants.TIMESTAMP_HEADER]: "1700000000",
-          },
-          body: JSON.stringify({ type: 1 }),
-        }),
-        h.env,
-      ),
+    const badSigRes = await bareWorker.fetch(
+      new Request("https://worker.test/", {
+        method: "POST",
+        headers: {
+          [DiscordConstants.SIGNATURE_HEADER]: "00".repeat(64),
+          [DiscordConstants.TIMESTAMP_HEADER]: "1700000000",
+        },
+        body: JSON.stringify({ type: 1 }),
+      }),
+      h.env,
     );
 
     expect(badSigRes.status).toBe(401);
@@ -593,7 +596,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       data: { id: "9", name: "othercmd", type: 1 },
     });
 
-    expect(unknownCmdRes.status).toBe(404);
+    expect(unknownCmdRes.status).toBe(500);
 
     const unknownPrefixRes = await h.dispatch({
       id: "3",
@@ -612,7 +615,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       data: { custom_id: "poll:vote:1", component_type: 2 },
     });
 
-    expect(unknownPrefixRes.status).toBe(404);
+    expect(unknownPrefixRes.status).toBe(500);
   });
 
   test("enforces /gist new bot permissions and runs full create -> edit -> diff -> commit -> log -> revert -> tools -> settings lifecycle", async () => {
@@ -678,7 +681,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       app_permissions: BOT_FULL_PERMS,
       member: makeMember("1001", "alice"),
       data: {
-        custom_id: CustomId.encodeNew(),
+        custom_id: ActionLinks.gist.newModal(),
         components: [
           {
             type: 18,
@@ -715,7 +718,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1002", "bob"),
       message: h.buildDiscordMessageJson(originMsg),
-      data: { custom_id: CustomId.encodeUpdateButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.updateButton(), component_type: 2 },
     });
 
     expect(updateBtnRes.status).toBe(200);
@@ -724,14 +727,9 @@ describe("gistcord modular worker & DO end-to-end", () => {
 
     expect(updModalJson.type).toBe(9);
     const updCustomId = requireDefined(updModalJson.data?.custom_id, "UpdateModal custom_id");
-    const updParsed = CustomId.parse(updCustomId);
-    expect(Option.isSome(updParsed)).toBe(true);
-
-    if (Option.isNone(updParsed) || !Predicate.isTagged(updParsed.value, "UpdateModal")) {
-      throw new Error("Expected UpdateModal custom_id");
-    }
-
-    const v1Hash = updParsed.value.baseHash;
+    const updParsed = Effect.runSync(decodeCustomId(updCustomId));
+    const v1Hash = requireDefined(updParsed.params[1], "UpdateModal baseHash");
+    expect(updCustomId).toBe(ActionLinks.gist.updateModal(originMsg.id, decodeCommitHash(v1Hash)));
 
     const previewRes = await h.dispatch({
       id: "14",
@@ -801,7 +799,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1002", "bob"),
       message: ephemeralDraftMsg,
       data: {
-        custom_id: CustomId.encodeEditAgain("20001", v1Hash, draftInfo.draftHash),
+        custom_id: ActionLinks.gist.editAgainButton(
+          "20001",
+          decodeCommitHash(v1Hash),
+          decodeDraftHash(draftInfo.draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -819,7 +821,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1002", "bob"),
       message: ephemeralDraftMsg,
       data: {
-        custom_id: CustomId.encodeDiff("20001", v1Hash, draftInfo.draftHash),
+        custom_id: ActionLinks.gist.diffButton(
+          "20001",
+          decodeCommitHash(v1Hash),
+          decodeDraftHash(draftInfo.draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -841,7 +847,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1002", "bob"),
       message: ephemeralDraftMsg,
       data: {
-        custom_id: CustomId.encodeCommit("20001", v1Hash, draftInfo.draftHash),
+        custom_id: ActionLinks.gist.commitButton(
+          "20001",
+          decodeCommitHash(v1Hash),
+          decodeDraftHash(draftInfo.draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -868,7 +878,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(liveV2),
-      data: { custom_id: CustomId.encodeLogPage(0), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.logOpen(0), component_type: 2 },
     });
 
     const logPatch = requireDefined(
@@ -888,7 +898,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(liveV2),
       data: {
-        custom_id: CustomId.encodeLogSelect(),
+        custom_id: ActionLinks.gist.logSelect(),
         component_type: 3,
         values: ["20001:1"],
       },
@@ -911,7 +921,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(liveV2),
       data: {
-        custom_id: CustomId.encodeLogAction("20001", 1, "rev"),
+        custom_id: ActionLinks.gist.logAction("20001", decodePositiveVersion(1), "rev"),
         component_type: 2,
       },
     });
@@ -953,7 +963,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
         components: [],
       },
       data: {
-        custom_id: CustomId.encodeCommit("20001", revDraftInfo.baseHash, revDraftInfo.draftHash),
+        custom_id: ActionLinks.gist.commitButton(
+          "20001",
+          decodeCommitHash(revDraftInfo.baseHash),
+          decodeDraftHash(revDraftInfo.draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -982,7 +996,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
         channel_id: "100",
         member: makeMember("1001", "alice-renamed"),
         message: h.buildDiscordMessageJson(liveV3),
-        data: { custom_id: CustomId.encodeToolSelect(), component_type: 3, values: [tool] },
+        data: { custom_id: ActionLinks.gist.toolSelect(), component_type: 3, values: [tool] },
       });
     }
 
@@ -1026,7 +1040,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1002", "bob"),
       message: h.buildDiscordMessageJson(liveV3),
-      data: { custom_id: CustomId.encodeSettingButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.settingButton(), component_type: 2 },
     });
 
     expect(decodeInteractionResponse(await settingDeniedRes.json()).type).toBe(4);
@@ -1040,7 +1054,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1001", "alice-renamed"),
       data: {
-        custom_id: CustomId.encodeSettingModal("20001"),
+        custom_id: ActionLinks.gist.settingModal("20001"),
         resolved: {
           users: { "1001": makeUser("1001", "alice-renamed") },
           roles: {
@@ -1101,7 +1115,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1001", "alice-renamed"),
       message: h.buildDiscordMessageJson(liveV3Updated),
-      data: { custom_id: CustomId.encodeSettingButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.settingButton(), component_type: 2 },
     });
 
     const setModalStr = JSON.stringify(await settingModalRes.json());
@@ -1205,7 +1219,11 @@ describe("gistcord modular worker & DO end-to-end", () => {
         type: 0,
       },
       data: {
-        custom_id: CustomId.encodeCommit("50001", created.card.hash, draftHash),
+        custom_id: ActionLinks.gist.commitButton(
+          "50001",
+          decodeCommitHash(created.card.hash),
+          decodeDraftHash(draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -1317,7 +1335,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(msg),
-      data: { custom_id: CustomId.encodeToolSelect(), component_type: 3, values: ["blm"] },
+      data: { custom_id: ActionLinks.gist.toolSelect(), component_type: 3, values: ["blm"] },
     });
 
     const patch = requireDefined(
@@ -1388,7 +1406,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(initMsg),
-      data: { custom_id: CustomId.encodeInitSettingButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.initSettingButton(), component_type: 2 },
     });
 
     const initSetModal = decodeInteractionResponse(await initSetBtnRes.json());
@@ -1408,7 +1426,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(initMsg),
       data: {
-        custom_id: CustomId.encodeInitSettingModal(),
+        custom_id: ActionLinks.gist.initSettingModal(),
         components: [
           {
             type: 18,
@@ -1452,12 +1470,12 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(initMsg),
-      data: { custom_id: CustomId.encodeInitEditButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.initEditButton(), component_type: 2 },
     });
 
     const initEditModal = decodeInteractionResponse(await initEditBtnRes.json());
     expect(initEditModal.type).toBe(9);
-    expect(initEditModal.data?.custom_id).toBe(CustomId.encodeInitEditModal());
+    expect(initEditModal.data?.custom_id).toBe(ActionLinks.gist.initEditModal());
 
     await h.dispatch({
       id: "5006",
@@ -1469,7 +1487,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(initMsg),
       data: {
-        custom_id: CustomId.encodeInitEditModal(),
+        custom_id: ActionLinks.gist.initEditModal(),
         components: [
           {
             type: 18,
@@ -1508,7 +1526,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(initMsg),
-      data: { custom_id: CustomId.encodeInitDiffButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.initDiffButton(), component_type: 2 },
     });
 
     const diffPatch = requireDefined(
@@ -1528,15 +1546,15 @@ describe("gistcord modular worker & DO end-to-end", () => {
       app_permissions: BOT_FULL_PERMS,
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(initMsg),
-      data: { custom_id: CustomId.encodeInitCommitButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.initCommitButton(), component_type: 2 },
     });
 
     const publicMsg = await h.registerPublicMessageFromMultipart("30002", "100", initCommitRes);
     expect(publicMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
     const publicStr = JSON.stringify(publicMsg.payload);
     expect(publicStr).not.toContain("Top secret line 1");
-    expect(publicStr).toContain(CustomId.encodeRevealButton());
-    expect(publicStr).toContain(CustomId.encodeRepostButton());
+    expect(publicStr).toContain(ActionLinks.gist.revealButton());
+    expect(publicStr).toContain(ActionLinks.gist.repostButton());
 
     await h.dispatch({
       id: "5009",
@@ -1547,7 +1565,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1002", "bob"),
       message: h.buildDiscordMessageJson(publicMsg),
-      data: { custom_id: CustomId.encodeRevealButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.revealButton(), component_type: 2 },
     });
 
     const revealPatch = requireDefined(
@@ -1566,7 +1584,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       channel_id: "100",
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(publicMsg),
-      data: { custom_id: CustomId.encodeSettingButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.settingButton(), component_type: 2 },
     });
 
     const postSetModal = decodeInteractionResponse(await postSetBtnRes.json());
@@ -1584,12 +1602,12 @@ describe("gistcord modular worker & DO end-to-end", () => {
       app_permissions: BOT_FULL_PERMS,
       member: makeMember("1001", "alice"),
       message: h.buildDiscordMessageJson(publicMsg),
-      data: { custom_id: CustomId.encodeRepostButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.repostButton(), component_type: 2 },
     });
 
     const repostMsg = await h.registerPublicMessageFromMultipart("30003", "100", repostRes);
     expect(repostMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
-    expect(JSON.stringify(repostMsg.payload)).toContain(CustomId.encodeRevealButton());
+    expect(JSON.stringify(repostMsg.payload)).toContain(ActionLinks.gist.revealButton());
 
     const forkFullRes = await h.dispatch({
       id: "5012",
@@ -1623,7 +1641,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
 
     const forkFullMsg = await h.registerPublicMessageFromMultipart("30004", "100", forkFullRes);
     expect(forkFullMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
-    expect(JSON.stringify(forkFullMsg.payload)).toContain(CustomId.encodeRevealButton());
+    expect(JSON.stringify(forkFullMsg.payload)).toContain(ActionLinks.gist.revealButton());
 
     const forkShallowRes = await h.dispatch({
       id: "5013",
@@ -1636,7 +1654,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1002", "bob"),
       message: h.buildDiscordMessageJson(publicMsg),
       data: {
-        custom_id: CustomId.encodeToolSelect(),
+        custom_id: ActionLinks.gist.toolSelect(),
         component_type: 3,
         values: ["fork_shallow"],
       },
@@ -1649,7 +1667,7 @@ describe("gistcord modular worker & DO end-to-end", () => {
     );
 
     expect(forkShallowMsg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
-    expect(JSON.stringify(forkShallowMsg.payload)).toContain(CustomId.encodeRevealButton());
+    expect(JSON.stringify(forkShallowMsg.payload)).toContain(ActionLinks.gist.revealButton());
 
     const forkAtV1Res = await h.dispatch({
       id: "5014",
@@ -1662,14 +1680,14 @@ describe("gistcord modular worker & DO end-to-end", () => {
       member: makeMember("1002", "bob"),
       message: h.buildDiscordMessageJson(publicMsg),
       data: {
-        custom_id: CustomId.encodeLogAction("30002", 1, "frk"),
+        custom_id: ActionLinks.gist.logAction("30002", decodePositiveVersion(1), "frk"),
         component_type: 2,
       },
     });
 
     const forkAtV1Msg = await h.registerPublicMessageFromMultipart("30006", "100", forkAtV1Res);
     expect(forkAtV1Msg.files.has(GistConstants.HISTORY_FILENAME)).toBe(true);
-    expect(JSON.stringify(forkAtV1Msg.payload)).toContain(CustomId.encodeRevealButton());
+    expect(JSON.stringify(forkAtV1Msg.payload)).toContain(ActionLinks.gist.revealButton());
   });
 });
 

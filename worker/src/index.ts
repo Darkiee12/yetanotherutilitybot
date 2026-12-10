@@ -1,17 +1,21 @@
-import { Effect } from "effect";
-import { ConvertFeature } from "./commands/convert";
-import { GistFeature } from "./commands/gist";
-import type { WorkerEnv } from "./env";
-import { FeatureRegistry } from "./registry";
-import { BotRouter } from "./router";
-import type { RouterExecutionContext } from "./router";
+import { AllowedMentionsPolicy, Conducord, WorkerHandler } from "conducord";
+import { Observability } from "conducord/observability";
+import { Effect, Layer } from "effect";
+import { botRoutes } from "@/conducord.bot.gen";
+import type { WorkerEnv } from "@/env";
+import { YaubEnv } from "@/services";
 
-export { GistLockDO } from "./commands/gist/lock";
+export { GistLockDO } from "@/features/gist/lock";
 
-export const botRegistry = FeatureRegistry.make([GistFeature, ConvertFeature]);
+export const yaubApp = Effect.runSync(
+  Conducord.make({
+    routes: botRoutes,
+    defaultAllowedMentions: AllowedMentionsPolicy.None(),
+    appLayer: Observability.layer({ mode: "prod" }),
+  }),
+);
 
-export default {
-  fetch(request: Request, env: WorkerEnv, ctx?: RouterExecutionContext): Promise<Response> {
-    return Effect.runPromise(BotRouter.handleRequest(botRegistry, request, env, ctx));
-  },
-};
+export default WorkerHandler.make(yaubApp, {
+  publicKey: (env: WorkerEnv) => env.DISCORD_PUBLIC_KEY,
+  requestLayer: (_request: Request, env: WorkerEnv) => Layer.succeed(YaubEnv, { env }),
+});

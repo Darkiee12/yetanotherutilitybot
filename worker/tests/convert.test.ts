@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Match, Option, Schema } from "effect";
+import { InteractionDispatcher } from "conducord";
+import { DateTime, Effect, Layer, Match, Option, Schema } from "effect";
 import { ApplicationId } from "effecord/model/application";
 import {
   ApplicationCommandOptionType,
@@ -14,18 +15,19 @@ import type {
   ApplicationCommandAutocompleteInteraction,
   ApplicationCommandInteraction,
   ApplicationCommandInteractionDataOption,
+  Interaction,
 } from "effecord/model/interaction";
-import { ConvertFeature, handleConvertWithDeps } from "@/commands/convert";
-import { ConvertAutocomplete } from "@/commands/convert/autocomplete";
-import { ConvertConstants } from "@/commands/convert/constants";
-import { CurrencyFetchError } from "@/commands/convert/currency";
-import type { CurrencyRateFetcher } from "@/commands/convert/currency";
-import { ConversionOutcome, ConvertEngine } from "@/commands/convert/engine";
-import { NumberFormatter } from "@/commands/convert/format";
-import { PairParser, PairQuery } from "@/commands/convert/parser";
+import type { CreateInteractionResponseBody } from "effecord/rest";
+import { ConvertAutocomplete } from "@/features/convert/autocomplete";
+import { ConvertConstants } from "@/features/convert/constants";
+import { CurrencyFetchError } from "@/features/convert/currency";
+import type { CurrencyRateFetcher } from "@/features/convert/currency";
+import { ConversionOutcome, ConvertEngine } from "@/features/convert/engine";
+import { NumberFormatter } from "@/features/convert/format";
+import { PairParser, PairQuery } from "@/features/convert/parser";
 import type { WorkerEnv } from "@/env";
-import { botRegistry } from "@/index";
-import { FeatureResponse } from "@/registry";
+import { ConvertDeps, type ConvertDepsService, YaubEnv } from "@/services";
+import { yaubApp } from "@/index";
 
 const FAKE_ENV: WorkerEnv = {
   DISCORD_PUBLIC_KEY: "00".repeat(32),
@@ -120,18 +122,24 @@ const makeAutocompleteInteraction = (
   },
 });
 
-const extractMessage = (resp: FeatureResponse) =>
-  FeatureResponse.$match(resp, {
-    Json: ({ body }) =>
-      Match.value(body).pipe(
-        Match.when({ type: InteractionCallbackType.enums.ChannelMessageWithSource }, (msg) =>
-          Option.some(msg.data),
-        ),
-        Match.orElse(() => Option.none()),
-      ),
-    Multipart: () => Option.none(),
-    Deferred: () => Option.none(),
-  });
+const dispatcher = InteractionDispatcher.make(yaubApp.registry, {
+  defaultAllowedMentions: yaubApp.defaultAllowedMentions,
+});
+
+const dispatchConvert = (interaction: Interaction, deps?: ConvertDepsService) => {
+  const baseLayer = Layer.succeed(YaubEnv, { env: FAKE_ENV });
+  const layer = deps ? Layer.merge(baseLayer, Layer.succeed(ConvertDeps, deps)) : baseLayer;
+
+  return dispatcher.dispatch(interaction).pipe(Effect.provide(layer));
+};
+
+const extractMessage = (body: CreateInteractionResponseBody) =>
+  Match.value(body).pipe(
+    Match.when({ type: InteractionCallbackType.enums.ChannelMessageWithSource }, (msg) =>
+      Option.some(msg.data),
+    ),
+    Match.orElse(() => Option.none()),
+  );
 
 const expectSuccess = (value: number, pair: string) =>
   ConversionOutcome.$match(ConvertEngine.convert(value, pair), {
@@ -347,77 +355,52 @@ describe("ConvertAutocomplete", () => {
 
 describe("ConvertFeature router integration", () => {
   test("registers /convert with index and help subcommands in botRegistry", () => {
-    const names = botRegistry.allCommandDefinitions.map((cmd) => cmd.name);
+    const names = yaubApp.registry.toApplicationCommands().map((cmd) => cmd.name);
 
     expect(names).toContain("gist");
     expect(names).toContain("convert");
 
-    const convertDef = botRegistry.allCommandDefinitions.find((cmd) => cmd.name === "convert");
+    const convertDef = yaubApp.registry
+      .toApplicationCommands()
+      .find((cmd) => cmd.name === "convert");
+
     const subNames = convertDef?.options?.map((opt) => opt.name) ?? [];
 
-    expect(subNames).toEqual(["index", "help"]);
+    expect(subNames).toEqual(["help", "index"]);
   });
 
   test("handles autocomplete interactions for /convert index unit and /convert help category", async () => {
-    const unitResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeAutocompleteInteraction("index", "unit", "km -> mi"),
-      }),
+    const unitBody = await Effect.runPromise(
+      dispatchConvert(makeAutocompleteInteraction("index", "unit", "km -> mi")),
     );
-
-    const unitBody = FeatureResponse.$match(unitResp, {
-      Json: (j) => j.body,
-      Multipart: () => {
-        throw new Error("Unexpected Multipart response");
-      },
-      Deferred: () => {
-        throw new Error("Unexpected Deferred response");
-      },
-    });
 
     expect(unitBody.type).toBe(InteractionCallbackType.enums.ApplicationCommandAutocompleteResult);
 
-    const catResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeAutocompleteInteraction("help", "category", "col"),
-      }),
+    const catBody = await Effect.runPromise(
+      dispatchConvert(makeAutocompleteInteraction("help", "category", "col")),
     );
-
-    const catBody = FeatureResponse.$match(catResp, {
-      Json: (j) => j.body,
-      Multipart: () => {
-        throw new Error("Unexpected Multipart response");
-      },
-      Deferred: () => {
-        throw new Error("Unexpected Deferred response");
-      },
-    });
 
     expect(catBody.type).toBe(InteractionCallbackType.enums.ApplicationCommandAutocompleteResult);
   });
 
   test("formats 7 cm = 70 mm via /convert index and respects ephemeral default false vs explicit true", async () => {
     const publicResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "7" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
         ]),
-      }),
+      ),
     );
 
     const ephemeralResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "7" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
           { name: "ephemeral", type: ApplicationCommandOptionType.enums.Boolean, value: true },
         ]),
-      }),
+      ),
     );
 
     const publicData = Option.getOrThrow(extractMessage(publicResp));
@@ -433,13 +416,12 @@ describe("ConvertFeature router integration", () => {
 
   test("converts colors across HEX, 24-bit INT, RGB, HSL, HSV, CMYK, and OKLCH with live swatch color", async () => {
     const hexToInt = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "#5865F2" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> int" },
         ]),
-      }),
+      ),
     );
 
     const hexToIntData = Option.getOrThrow(extractMessage(hexToInt));
@@ -451,13 +433,12 @@ describe("ConvertFeature router integration", () => {
     );
 
     const intToHex = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "5793266" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "int -> hex" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(intToHex)).embeds?.[0]?.title).toBe(
@@ -465,13 +446,12 @@ describe("ConvertFeature router integration", () => {
     );
 
     const hexToRgb = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "#5865F2" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> rgb" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(hexToRgb)).embeds?.[0]?.title).toBe(
@@ -479,9 +459,8 @@ describe("ConvertFeature router integration", () => {
     );
 
     const rgbToHsl = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           {
             name: "value",
             type: ApplicationCommandOptionType.enums.String,
@@ -489,7 +468,7 @@ describe("ConvertFeature router integration", () => {
           },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "rgb -> hsl" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(rgbToHsl)).embeds?.[0]?.title).toBe(
@@ -497,13 +476,12 @@ describe("ConvertFeature router integration", () => {
     );
 
     const rgbToCmyk = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "88, 101, 242" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "rgb -> cmyk" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(rgbToCmyk)).embeds?.[0]?.title).toBe(
@@ -511,9 +489,8 @@ describe("ConvertFeature router integration", () => {
     );
 
     const oklchToHex = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           {
             name: "value",
             type: ApplicationCommandOptionType.enums.String,
@@ -521,19 +498,14 @@ describe("ConvertFeature router integration", () => {
           },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "oklch -> hex" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(oklchToHex)).embeds?.[0]?.title).toContain("= #");
   });
 
   test("serves /convert help overview and category views always as ephemeral", async () => {
-    const overviewResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeHelpInteraction(),
-      }),
-    );
+    const overviewResp = await Effect.runPromise(dispatchConvert(makeHelpInteraction()));
 
     const overviewData = Option.getOrThrow(extractMessage(overviewResp));
 
@@ -543,10 +515,7 @@ describe("ConvertFeature router integration", () => {
     expect(overviewData.embeds?.[0]?.description).toContain("oklch");
 
     const storageResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeHelpInteraction("data_storage"),
-      }),
+      dispatchConvert(makeHelpInteraction("data_storage")),
     );
 
     const storageData = Option.getOrThrow(extractMessage(storageResp));
@@ -556,12 +525,7 @@ describe("ConvertFeature router integration", () => {
     expect(storageData.embeds?.[0]?.description).toContain("`MiB`");
     expect(storageData.embeds?.[0]?.description).toContain("`MB`");
 
-    const colorResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeHelpInteraction("colour"),
-      }),
-    );
+    const colorResp = await Effect.runPromise(dispatchConvert(makeHelpInteraction("colour")));
 
     const colorData = Option.getOrThrow(extractMessage(colorResp));
 
@@ -570,10 +534,7 @@ describe("ConvertFeature router integration", () => {
     expect(colorData.embeds?.[0]?.description).toContain("`oklch`");
 
     const unknownResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeHelpInteraction("nonexistent"),
-      }),
+      dispatchConvert(makeHelpInteraction("nonexistent")),
     );
 
     const unknownData = Option.getOrThrow(extractMessage(unknownResp));
@@ -595,14 +556,11 @@ describe("ConvertFeature router integration", () => {
       Effect.fail(new CurrencyFetchError({ reason: "upstream timeout" }));
 
     const okResp = await Effect.runPromise(
-      handleConvertWithDeps(
-        {
-          env: FAKE_ENV,
-          interaction: makeIndexInteraction([
-            { name: "value", type: ApplicationCommandOptionType.enums.String, value: "100" },
-            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> VND" },
-          ]),
-        },
+      dispatchConvert(
+        makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "100" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> VND" },
+        ]),
         { rateFetcher: stubFetcher },
       ),
     );
@@ -615,14 +573,11 @@ describe("ConvertFeature router integration", () => {
     );
 
     const failResp = await Effect.runPromise(
-      handleConvertWithDeps(
-        {
-          env: FAKE_ENV,
-          interaction: makeIndexInteraction([
-            { name: "value", type: ApplicationCommandOptionType.enums.String, value: "10" },
-            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> EUR" },
-          ]),
-        },
+      dispatchConvert(
+        makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "10" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "USD -> EUR" },
+        ]),
         { rateFetcher: failingFetcher },
       ),
     );
@@ -634,13 +589,12 @@ describe("ConvertFeature router integration", () => {
 
   test("converts number bases (2-36) with BigInt precision and subscript equations", async () => {
     const hexResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "0xFF" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> dec" },
         ]),
-      }),
+      ),
     );
 
     const hexData = Option.getOrThrow(extractMessage(hexResp));
@@ -651,9 +605,8 @@ describe("ConvertFeature router integration", () => {
     );
 
     const bigResp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           {
             name: "value",
             type: ApplicationCommandOptionType.enums.String,
@@ -661,7 +614,7 @@ describe("ConvertFeature router integration", () => {
           },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "dec -> hex" },
         ]),
-      }),
+      ),
     );
 
     const bigData = Option.getOrThrow(extractMessage(bigResp));
@@ -669,13 +622,12 @@ describe("ConvertFeature router integration", () => {
     expect(bigData.embeds?.[0]?.title).toBe("18446744073709551616₁₀ = 10000000000000000₁₆");
 
     const b36Resp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "Z" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "b36 -> dec" },
         ]),
-      }),
+      ),
     );
 
     const b36Data = Option.getOrThrow(extractMessage(b36Resp));
@@ -683,13 +635,12 @@ describe("ConvertFeature router integration", () => {
     expect(b36Data.embeds?.[0]?.title).toBe("Z₃₆ = 35₁₀");
 
     const romanToDec = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "MMXXVI" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "roman -> dec" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(romanToDec)).embeds?.[0]?.title).toBe(
@@ -697,13 +648,12 @@ describe("ConvertFeature router integration", () => {
     );
 
     const decToRoman = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "1994" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "dec -> roman" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(decToRoman)).embeds?.[0]?.title).toBe(
@@ -711,13 +661,12 @@ describe("ConvertFeature router integration", () => {
     );
 
     const hexToRoman = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "0xFF" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "hex -> roman" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(hexToRoman)).embeds?.[0]?.title).toBe("FF₁₆ = CCLV");
@@ -727,14 +676,11 @@ describe("ConvertFeature router integration", () => {
     const refWinter = Option.getOrThrow(DateTime.make("2026-12-08T07:00:00Z"));
 
     const ictToEst = await Effect.runPromise(
-      handleConvertWithDeps(
-        {
-          env: FAKE_ENV,
-          interaction: makeIndexInteraction([
-            { name: "value", type: ApplicationCommandOptionType.enums.String, value: "14:30" },
-            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "ICT -> EST" },
-          ]),
-        },
+      dispatchConvert(
+        makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "14:30" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "ICT -> EST" },
+        ]),
         { referenceUtc: refWinter },
       ),
     );
@@ -746,22 +692,19 @@ describe("ConvertFeature router integration", () => {
     expect(ictData.embeds?.[0]?.description).toContain("-# ICT: Indochina Time (UTC+07:00)");
 
     const summerDst = await Effect.runPromise(
-      handleConvertWithDeps(
-        {
-          env: FAKE_ENV,
-          interaction: makeIndexInteraction([
-            {
-              name: "value",
-              type: ApplicationCommandOptionType.enums.String,
-              value: "2026-07-15 20:00",
-            },
-            {
-              name: "unit",
-              type: ApplicationCommandOptionType.enums.String,
-              value: "Asia/Ho_Chi_Minh -> America/New_York",
-            },
-          ]),
-        },
+      dispatchConvert(
+        makeIndexInteraction([
+          {
+            name: "value",
+            type: ApplicationCommandOptionType.enums.String,
+            value: "2026-07-15 20:00",
+          },
+          {
+            name: "unit",
+            type: ApplicationCommandOptionType.enums.String,
+            value: "Asia/Ho_Chi_Minh -> America/New_York",
+          },
+        ]),
         { referenceUtc: refWinter },
       ),
     );
@@ -772,18 +715,15 @@ describe("ConvertFeature router integration", () => {
     expect(summerData.embeds?.[0]?.description).toContain("UTC-04:00");
 
     const unixResp = await Effect.runPromise(
-      handleConvertWithDeps(
-        {
-          env: FAKE_ENV,
-          interaction: makeIndexInteraction([
-            {
-              name: "value",
-              type: ApplicationCommandOptionType.enums.String,
-              value: "<t:1765170000:F>",
-            },
-            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "UTC -> ICT" },
-          ]),
-        },
+      dispatchConvert(
+        makeIndexInteraction([
+          {
+            name: "value",
+            type: ApplicationCommandOptionType.enums.String,
+            value: "<t:1765170000:F>",
+          },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "UTC -> ICT" },
+        ]),
         { referenceUtc: refWinter },
       ),
     );
@@ -793,26 +733,22 @@ describe("ConvertFeature router integration", () => {
     expect(unixData.embeds?.[0]?.title).toBe("05:00 UTC = 12:00 ICT");
 
     const ptCss = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "12" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "pt -> px" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(ptCss)).embeds?.[0]?.title).toBe("12 pt = 16 px");
 
     const ptTz = await Effect.runPromise(
-      handleConvertWithDeps(
-        {
-          env: FAKE_ENV,
-          interaction: makeIndexInteraction([
-            { name: "value", type: ApplicationCommandOptionType.enums.String, value: "09:00" },
-            { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "PT -> UTC" },
-          ]),
-        },
+      dispatchConvert(
+        makeIndexInteraction([
+          { name: "value", type: ApplicationCommandOptionType.enums.String, value: "09:00" },
+          { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "PT -> UTC" },
+        ]),
         { referenceUtc: refWinter },
       ),
     );
@@ -822,13 +758,12 @@ describe("ConvertFeature router integration", () => {
 
   test("converts complex numbers between algebraic (i/j), trigonometric, polar (@, <, ∠), and Euler forms", async () => {
     const algToTrig = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "1+j" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "alg -> trig" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(algToTrig)).embeds?.[0]?.title).toBe(
@@ -836,13 +771,12 @@ describe("ConvertFeature router integration", () => {
     );
 
     const algToPolar = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "3+4i" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "alg -> polar" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(algToPolar)).embeds?.[0]?.title).toBe(
@@ -850,33 +784,30 @@ describe("ConvertFeature router integration", () => {
     );
 
     const atToAlg = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "5 @ 90" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "polar -> alg" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(atToAlg)).embeds?.[0]?.title).toBe("5∠90° = 5i");
 
     const ltToAlg = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           { name: "value", type: ApplicationCommandOptionType.enums.String, value: "2 < 180" },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "polar -> alg" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(ltToAlg)).embeds?.[0]?.title).toBe("2∠180° = -2");
 
     const trigToAlg = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           {
             name: "value",
             type: ApplicationCommandOptionType.enums.String,
@@ -884,7 +815,7 @@ describe("ConvertFeature router integration", () => {
           },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "trig -> alg" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(trigToAlg)).embeds?.[0]?.title).toBe(
@@ -892,9 +823,8 @@ describe("ConvertFeature router integration", () => {
     );
 
     const expToAlg = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeIndexInteraction([
+      dispatchConvert(
+        makeIndexInteraction([
           {
             name: "value",
             type: ApplicationCommandOptionType.enums.String,
@@ -902,19 +832,14 @@ describe("ConvertFeature router integration", () => {
           },
           { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "exp -> alg" },
         ]),
-      }),
+      ),
     );
 
     expect(Option.getOrThrow(extractMessage(expToAlg)).embeds?.[0]?.title).toBe(
       "1·e^(1.570796i) = i",
     );
 
-    const complexHelp = await Effect.runPromise(
-      ConvertFeature.handle({
-        env: FAKE_ENV,
-        interaction: makeHelpInteraction("complex"),
-      }),
-    );
+    const complexHelp = await Effect.runPromise(dispatchConvert(makeHelpInteraction("complex")));
 
     const complexHelpData = Option.getOrThrow(extractMessage(complexHelp));
 
@@ -943,13 +868,12 @@ describe("ConvertFeature router integration", () => {
 
     for (const [value, pair] of cases) {
       const resp = await Effect.runPromise(
-        ConvertFeature.handle({
-          env: FAKE_ENV,
-          interaction: makeIndexInteraction([
+        dispatchConvert(
+          makeIndexInteraction([
             { name: "value", type: ApplicationCommandOptionType.enums.String, value },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: pair },
           ]),
-        }),
+        ),
       );
 
       const data = Option.getOrThrow(extractMessage(resp));
@@ -971,13 +895,12 @@ describe("ConvertFeature router integration", () => {
 
     for (const [value, pair] of crossDomainPairs) {
       const resp = await Effect.runPromise(
-        ConvertFeature.handle({
-          env: FAKE_ENV,
-          interaction: makeIndexInteraction([
+        dispatchConvert(
+          makeIndexInteraction([
             { name: "value", type: ApplicationCommandOptionType.enums.String, value },
             { name: "unit", type: ApplicationCommandOptionType.enums.String, value: pair },
           ]),
-        }),
+        ),
       );
 
       const data = Option.getOrThrow(extractMessage(resp));

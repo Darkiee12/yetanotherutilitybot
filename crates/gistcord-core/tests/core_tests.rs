@@ -106,7 +106,7 @@ fn backtick_escaping_cow_fast_path_and_v2_budget_enforcement() -> TestResult {
         timestamp: 1_700_000_000,
         deadline: None,
         allowed_editors: vec![],
-            editable: true,
+        editable: true,
         spoiler: false,
         commit_message: None,
     };
@@ -635,7 +635,7 @@ fn draft_v2_anchor_roundtrip_and_bounds_validation() -> TestResult {
 }
 
 #[test]
-fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn std::error::Error>> {
+fn compact_public_card_header_and_metadata() -> Result<(), Box<dyn std::error::Error>> {
     let create_no_deadline = CreateGistRequest {
         title: "Deploy Checklist".to_owned(),
         ext: Some("txt".to_owned()),
@@ -666,6 +666,24 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
     assert!(!card1.header_text.contains("Last Updated"));
     assert!(!card1.header_text.contains(":F>"));
 
+    let meta_resp = inspect_metadata_impl(&hist1, r#"{"gzipBytes":100}"#)?;
+    let WasmResponse::MetadataInspect { data: meta } = meta_resp else {
+        return Err(format!("unexpected: {meta_resp:?}").into());
+    };
+    assert!(
+        meta.formatted_text
+            .contains("**Created:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
+    );
+    assert!(
+        meta.formatted_text
+            .contains("**Last Updated:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
+    );
+    assert!(meta.formatted_text.contains("**Top Contributors:**"));
+    Ok(())
+}
+
+#[test]
+fn lazy_read_only_flip_and_deadline_unlock() -> Result<(), Box<dyn std::error::Error>> {
     let create_with_deadline = CreateGistRequest {
         title: "Timed Note".to_owned(),
         ext: Some("md".to_owned()),
@@ -696,7 +714,12 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
             now_unix: 1_700_003_601,
         })?,
     )?;
-    let WasmResponse::Card { card: read_only_card } = lazy_resp else { return Err(format!("unexpected: {lazy_resp:?}").into()); };
+    let WasmResponse::Card {
+        card: read_only_card,
+    } = lazy_resp
+    else {
+        return Err(format!("unexpected: {lazy_resp:?}").into());
+    };
     assert!(read_only_card.is_read_only);
     assert_eq!(read_only_card.version, 1);
     assert_eq!(read_only_card.commit_count, 1);
@@ -711,27 +734,18 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
         editable: None,
     };
     let (unlock_resp, hist3) = update_settings_impl(&hist2, &serde_json::to_string(&unlock_req)?)?;
-    let WasmResponse::Card { card: unlocked_card } = unlock_resp else { return Err(format!("unexpected: {unlock_resp:?}").into()); };
+    let WasmResponse::Card {
+        card: unlocked_card,
+    } = unlock_resp
+    else {
+        return Err(format!("unexpected: {unlock_resp:?}").into());
+    };
     assert!(!unlocked_card.is_read_only);
     assert!(
         unlocked_card
             .header_text
             .ends_with(" · Locks <t:1700007200:R>")
     );
-
-    let meta_resp = inspect_metadata_impl(&hist1, r#"{"gzipBytes":100}"#)?;
-    let WasmResponse::MetadataInspect { data: meta } = meta_resp else {
-        return Err(format!("unexpected: {meta_resp:?}").into());
-    };
-    assert!(
-        meta.formatted_text
-            .contains("**Created:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
-    );
-    assert!(
-        meta.formatted_text
-            .contains("**Last Updated:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
-    );
-    assert!(meta.formatted_text.contains("**Top Contributors:**"));
 
     let _ = hist3;
     Ok(())
@@ -793,7 +807,8 @@ fn spoiler_and_editable_policy_flags_and_immutability() -> TestResult {
         content: "Updated secret".to_owned(),
         encrypted_anchor: None,
     };
-    let (draft_resp, draft_bytes) = prepare_draft_impl(&hist2, &serde_json::to_string(&draft_req)?)?;
+    let (draft_resp, draft_bytes) =
+        prepare_draft_impl(&hist2, &serde_json::to_string(&draft_req)?)?;
     let WasmResponse::DraftPrepared { data: draft_data } = draft_resp else {
         return Err("expected DraftPrepared".into());
     };
@@ -815,11 +830,7 @@ fn spoiler_and_editable_policy_flags_and_immutability() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn fork_gist_full_and_shallow() -> TestResult {
-    use gistcord_core::dto::{ForkDepthDto, ForkGistRequest};
-    use gistcord_core::wasm::fork_gist_impl;
-
+fn build_two_version_history() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let create_req = CreateGistRequest {
         title: "Original".to_owned(),
         ext: Some("rs".to_owned()),
@@ -847,7 +858,8 @@ fn fork_gist_full_and_shallow() -> TestResult {
         content: "fn main() { println!(\"v2\"); }".to_owned(),
         encrypted_anchor: None,
     };
-    let (draft_resp, draft_bytes) = prepare_draft_impl(&hist1, &serde_json::to_string(&draft_req)?)?;
+    let (draft_resp, draft_bytes) =
+        prepare_draft_impl(&hist1, &serde_json::to_string(&draft_req)?)?;
     let WasmResponse::DraftPrepared { data: draft_data } = draft_resp else {
         return Err("expected DraftPrepared".into());
     };
@@ -859,7 +871,15 @@ fn fork_gist_full_and_shallow() -> TestResult {
     };
     let (_, maybe_hist2) =
         commit_draft_impl(&hist1, &draft_bytes, &serde_json::to_string(&commit_req)?)?;
-    let hist2 = maybe_hist2.ok_or("missing hist2")?;
+    maybe_hist2.ok_or_else(|| "missing hist2".into())
+}
+
+#[test]
+fn fork_gist_full_and_shallow() -> TestResult {
+    use gistcord_core::dto::{ForkDepthDto, ForkGistRequest};
+    use gistcord_core::wasm::fork_gist_impl;
+
+    let hist2 = build_two_version_history()?;
 
     let full_req = ForkGistRequest {
         author_id: "300".to_owned(),
@@ -870,13 +890,17 @@ fn fork_gist_full_and_shallow() -> TestResult {
         target_version: None,
     };
     let (full_resp, full_bytes) = fork_gist_impl(&hist2, &serde_json::to_string(&full_req)?)?;
-    let WasmResponse::Card { card: full_card } = full_resp else { return Err("expected card".into()); };
+    let WasmResponse::Card { card: full_card } = full_resp else {
+        return Err("expected card".into());
+    };
     assert_eq!(full_card.commit_count, 2);
     assert_eq!(full_card.version, 2);
     assert!(full_card.spoiler);
     assert!(full_card.editable);
     assert!(!full_card.is_read_only);
-    let WasmResponse::HeadModal { data: full_head } = read_head_for_modal_impl(&full_bytes)? else { return Err("expected full head".into()); };
+    let WasmResponse::HeadModal { data: full_head } = read_head_for_modal_impl(&full_bytes)? else {
+        return Err("expected full head".into());
+    };
     assert_eq!(full_head.created_by_id, "300");
     assert_eq!(full_head.allowed_editors.len(), 0);
     assert!(full_head.deadline.is_none());
@@ -891,12 +915,17 @@ fn fork_gist_full_and_shallow() -> TestResult {
     };
     let (shallow_resp, shallow_bytes) =
         fork_gist_impl(&hist2, &serde_json::to_string(&shallow_req)?)?;
-    let WasmResponse::Card { card: shallow_card } = shallow_resp else { return Err("expected card".into()); };
+    let WasmResponse::Card { card: shallow_card } = shallow_resp else {
+        return Err("expected card".into());
+    };
     assert_eq!(shallow_card.commit_count, 1);
     assert_eq!(shallow_card.version, 1);
     assert!(shallow_card.spoiler);
     assert!(shallow_card.editable);
-    let WasmResponse::HeadModal { data: shallow_head } = read_head_for_modal_impl(&shallow_bytes)? else { return Err("expected shallow head".into()); };
+    let WasmResponse::HeadModal { data: shallow_head } = read_head_for_modal_impl(&shallow_bytes)?
+    else {
+        return Err("expected shallow head".into());
+    };
     assert_eq!(shallow_head.content, "fn main() { println!(\"v2\"); }");
     assert_eq!(shallow_head.created_by_id, "300");
 
@@ -908,13 +937,16 @@ fn fork_gist_full_and_shallow() -> TestResult {
         title_override: None,
         target_version: Some(1),
     };
-    let (hist_resp, hist_bytes) =
-        fork_gist_impl(&hist2, &serde_json::to_string(&historical_req)?)?;
-    let WasmResponse::Card { card: hist_card } = hist_resp else { return Err("expected card".into()); };
+    let (hist_resp, hist_bytes) = fork_gist_impl(&hist2, &serde_json::to_string(&historical_req)?)?;
+    let WasmResponse::Card { card: hist_card } = hist_resp else {
+        return Err("expected card".into());
+    };
     assert_eq!(hist_card.commit_count, 1);
     assert_eq!(hist_card.version, 1);
     assert!(hist_card.spoiler);
-    let WasmResponse::HeadModal { data: hist_head } = read_head_for_modal_impl(&hist_bytes)? else { return Err("expected hist head".into()); };
+    let WasmResponse::HeadModal { data: hist_head } = read_head_for_modal_impl(&hist_bytes)? else {
+        return Err("expected hist head".into());
+    };
     assert_eq!(hist_head.content, "fn main() { println!(\"v1\"); }");
     assert_eq!(hist_head.created_by_id, "300");
     Ok(())
