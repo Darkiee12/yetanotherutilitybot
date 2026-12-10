@@ -49,9 +49,10 @@ const handleToolSelect = (
               if (view.inlineOk) {
                 yield* HandlerContext.patchOriginalV2(
                   interaction,
-                  GistPayloads.ephemeralNoticeComponents(
+                  GistPayloads.codeNoticeComponents(
                     `Advance View — ${view.title} (v${view.version})`,
-                    GistPayloads.wrapCodeblock("txt", view.formattedText),
+                    "txt",
+                    view.formattedText,
                   ),
                 );
               } else {
@@ -74,9 +75,10 @@ const handleToolSelect = (
               if (view.inlineOk) {
                 yield* HandlerContext.patchOriginalV2(
                   interaction,
-                  GistPayloads.ephemeralNoticeComponents(
+                  GistPayloads.codeNoticeComponents(
                     `Blame — ${view.title} (v${view.version})`,
-                    GistPayloads.wrapCodeblock("txt", view.formattedText),
+                    "txt",
+                    view.formattedText,
                   ),
                 );
               } else {

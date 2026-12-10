@@ -26,6 +26,7 @@ import type {
   StaleConflict,
 } from "@/features/gist/wasm";
 import {
+  GistCodeNotice,
   GistCommitInspector,
   GistDiffView,
   GistDraftPreview,
@@ -37,7 +38,12 @@ import {
   GistPublicCard,
   GistRevertPreview,
 } from "./GistCard";
-import { GistOverflowEmbed, GistRawSourceEmbed } from "./GistEmbeds";
+import {
+  GistAnchorExpiredEmbed,
+  GistOverflowEmbed,
+  GistRawSourceEmbed,
+  GistStaleConflictEmbed,
+} from "./GistEmbeds";
 import {
   GistInitEditModal,
   GistInitSettingsModal,
@@ -58,12 +64,6 @@ const compileModal = (node: UiNode): InteractionModalCallbackData =>
   Effect.runSync(Ui.makeModal(node));
 
 const compileEmbed = (node: UiNode): Embed => Effect.runSync(Ui.makeEmbed(node));
-
-const wrapCodeblock = (lang: string, text: string): string => {
-  const escaped = text.replaceAll("```", "`\u200b``");
-
-  return `\`\`\`${lang}\n${escaped}\n\`\`\``;
-};
 
 const publicCard = (card: CardRender): MessageComponent =>
   compileComponent(<GistPublicCard card={card} />);
@@ -157,6 +157,16 @@ const ephemeralNoticeComponents = (
 ): ReadonlyArray<MessageComponent> =>
   compileComponents(<GistNotice heading={heading} body={body} accentColor={accentColor} />);
 
+const codeNoticeComponents = (
+  heading: string,
+  lang: string,
+  code: string,
+  accentColor: number = GistConstants.ACCENT_INFO,
+): ReadonlyArray<MessageComponent> =>
+  compileComponents(
+    <GistCodeNotice heading={heading} lang={lang} code={code} accentColor={accentColor} />,
+  );
+
 const helpComponents = (): ReadonlyArray<MessageComponent> => compileComponents(<GistHelpCard />);
 
 export interface EmbedWithFilesPayload {
@@ -199,23 +209,16 @@ const overflowV1 = (params: OverflowV1Params): EmbedWithFilesPayload => ({
   ],
 });
 
-const staleConflictV1 = (conflict: StaleConflict): EmbedWithFilesPayload => {
-  const summary = [
-    `HEAD moved from \`${conflict.expectedHash}\` to **v${conflict.headVersion}** (\`${conflict.headHash}\`) by <@${conflict.headAuthorId}> \`${conflict.headAuthorName}@${conflict.headAuthorId}\`.`,
-    "Your draft was NOT applied so newer edits were preserved.",
-    conflict.inlineOk
-      ? `Your unsaved draft is attached and shown below:\n\`\`\`${conflict.ext}\n${conflict.unsavedContent}\n\`\`\``
-      : "Your full unsaved draft is attached below as a downloadable file.",
-  ].join("\n\n");
-
-  return overflowV1({
-    title: `Stale Conflict — ${conflict.title}`,
-    summary: summary.slice(0, 4096),
-    filename: `unsaved-draft.${conflict.ext}`,
-    text: conflict.unsavedContent,
-    accentColor: GistConstants.ACCENT_ERROR,
-  });
-};
+const staleConflictV1 = (conflict: StaleConflict): EmbedWithFilesPayload => ({
+  embeds: [compileEmbed(<GistStaleConflictEmbed conflict={conflict} />)],
+  files: [
+    DiscordClient.makeUploadFile(
+      `unsaved-draft.${conflict.ext}`,
+      utf8Encoder.encode(conflict.unsavedContent),
+      "text/plain",
+    ),
+  ],
+});
 
 interface AnchorExpiredV1Params {
   readonly unsavedContent: string;
@@ -223,24 +226,16 @@ interface AnchorExpiredV1Params {
   readonly inlineOk: boolean;
 }
 
-const anchorExpiredV1 = (params: AnchorExpiredV1Params): EmbedWithFilesPayload => {
-  const summary = [
-    `The ${GistConstants.EPHEMERAL_TTL_MINUTES}-minute preview window expired before this commit was saved.`,
-    "Click **Update** on the public gist again and paste your edits below so nothing is lost.",
-    `Commit message: \`${params.unsavedMessage}\``,
-    params.inlineOk
-      ? `Your unsaved draft is attached and shown below:\n\`\`\`txt\n${params.unsavedContent}\n\`\`\``
-      : "Your full unsaved draft is attached below as `unsaved-draft.txt`.",
-  ].join("\n\n");
-
-  return overflowV1({
-    title: "Preview Window Expired",
-    summary: summary.slice(0, 4096),
-    filename: "unsaved-draft.txt",
-    text: params.unsavedContent,
-    accentColor: GistConstants.ACCENT_WARNING,
-  });
-};
+const anchorExpiredV1 = (params: AnchorExpiredV1Params): EmbedWithFilesPayload => ({
+  embeds: [compileEmbed(<GistAnchorExpiredEmbed {...params} />)],
+  files: [
+    DiscordClient.makeUploadFile(
+      "unsaved-draft.txt",
+      utf8Encoder.encode(params.unsavedContent),
+      "text/plain",
+    ),
+  ],
+});
 
 const diffResponseComponents = (diff: DiffInspect): ReadonlyArray<MessageComponent> =>
   compileComponents(<GistDiffView diff={diff} />);
@@ -310,12 +305,12 @@ export const GistPayloads = {
   logPageComponents,
   commitInspectorComponents,
   ephemeralNoticeComponents,
+  codeNoticeComponents,
   helpComponents,
   rawSourceV1,
   overflowV1,
   staleConflictV1,
   anchorExpiredV1,
-  wrapCodeblock,
   diffResponseComponents,
   metadataResponseComponents,
   webhookPatchV2Body,

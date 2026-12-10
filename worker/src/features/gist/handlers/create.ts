@@ -285,9 +285,10 @@ const handleInitDiffButton = (interaction: MessageComponentInteraction) =>
       if (diffText.length <= GistConstants.INLINE_EPHEMERAL_CAP) {
         yield* HandlerContext.patchOriginalV2(
           interaction,
-          GistPayloads.ephemeralNoticeComponents(
+          GistPayloads.codeNoticeComponents(
             `Initial Diff — ${state.title}.${extLabel} (\`+${added} -0\`)`,
-            GistPayloads.wrapCodeblock("diff", diffText),
+            "diff",
+            diffText,
             GistConstants.ACCENT_INFO,
           ),
         );

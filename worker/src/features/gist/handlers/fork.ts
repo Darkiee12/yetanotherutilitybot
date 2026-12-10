@@ -181,9 +181,10 @@ const handleRevealButton = (interaction: MessageComponentInteraction) =>
       if (head.content.length <= GistConstants.INLINE_EPHEMERAL_CAP) {
         yield* HandlerContext.patchOriginalV2(
           interaction,
-          GistPayloads.ephemeralNoticeComponents(
+          GistPayloads.codeNoticeComponents(
             `${head.title} (\`${head.ext}\`) — v${head.version} (\`${head.headHash}\`)`,
-            GistPayloads.wrapCodeblock(head.ext, head.content),
+            head.ext,
+            head.content,
             GistConstants.ACCENT_INFO,
           ),
         );

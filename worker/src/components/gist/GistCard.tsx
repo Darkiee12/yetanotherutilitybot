@@ -161,9 +161,12 @@ export const GistInitCard = ({ state }: GistInitCardProps): UiNode => {
             <Format codeBlock={extLabel}>{state.content}</Format>
             {state.spoiler && (
               <>
-                {"\n-# Spoiler policy enabled — content will be hidden behind a "}
-                <Format bold>Reveal</Format>
-                {" button once committed."}
+                {"\n"}
+                <Format subtext>
+                  {"Spoiler policy enabled — content will be hidden behind a "}
+                  <Format bold>Reveal</Format>
+                  {" button once committed."}
+                </Format>
               </>
             )}
           </>
@@ -413,6 +416,29 @@ export const GistNotice = ({
       <Format heading={3}>{heading}</Format>
     </TextDisplay>
     <TextDisplay>{body}</TextDisplay>
+  </Container>
+);
+
+export interface GistCodeNoticeProps {
+  readonly heading: string;
+  readonly lang: string;
+  readonly code: string;
+  readonly accentColor?: number;
+}
+
+export const GistCodeNotice = ({
+  heading,
+  lang,
+  code,
+  accentColor = GistConstants.ACCENT_INFO,
+}: GistCodeNoticeProps): UiNode => (
+  <Container accentColor={accentColor}>
+    <TextDisplay>
+      <Format heading={3}>{heading}</Format>
+    </TextDisplay>
+    <TextDisplay>
+      <Format codeBlock={lang}>{code}</Format>
+    </TextDisplay>
   </Container>
 );
 
