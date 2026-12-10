@@ -635,7 +635,7 @@ fn draft_v2_anchor_roundtrip_and_bounds_validation() -> TestResult {
 }
 
 #[test]
-fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn std::error::Error>> {
+fn compact_public_card_header_and_metadata() -> Result<(), Box<dyn std::error::Error>> {
     let create_no_deadline = CreateGistRequest {
         title: "Deploy Checklist".to_owned(),
         ext: Some("txt".to_owned()),
@@ -666,6 +666,24 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
     assert!(!card1.header_text.contains("Last Updated"));
     assert!(!card1.header_text.contains(":F>"));
 
+    let meta_resp = inspect_metadata_impl(&hist1, r#"{"gzipBytes":100}"#)?;
+    let WasmResponse::MetadataInspect { data: meta } = meta_resp else {
+        return Err(format!("unexpected: {meta_resp:?}").into());
+    };
+    assert!(
+        meta.formatted_text
+            .contains("**Created:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
+    );
+    assert!(
+        meta.formatted_text
+            .contains("**Last Updated:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
+    );
+    assert!(meta.formatted_text.contains("**Top Contributors:**"));
+    Ok(())
+}
+
+#[test]
+fn lazy_read_only_flip_and_deadline_unlock() -> Result<(), Box<dyn std::error::Error>> {
     let create_with_deadline = CreateGistRequest {
         title: "Timed Note".to_owned(),
         ext: Some("md".to_owned()),
@@ -728,20 +746,6 @@ fn compact_public_card_header_and_lazy_read_only_flip() -> Result<(), Box<dyn st
             .header_text
             .ends_with(" · Locks <t:1700007200:R>")
     );
-
-    let meta_resp = inspect_metadata_impl(&hist1, r#"{"gzipBytes":100}"#)?;
-    let WasmResponse::MetadataInspect { data: meta } = meta_resp else {
-        return Err(format!("unexpected: {meta_resp:?}").into());
-    };
-    assert!(
-        meta.formatted_text
-            .contains("**Created:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
-    );
-    assert!(
-        meta.formatted_text
-            .contains("**Last Updated:** <@111222333> `_alice@111222333` at <t:1700000000:F>")
-    );
-    assert!(meta.formatted_text.contains("**Top Contributors:**"));
 
     let _ = hist3;
     Ok(())
@@ -826,11 +830,7 @@ fn spoiler_and_editable_policy_flags_and_immutability() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn fork_gist_full_and_shallow() -> TestResult {
-    use gistcord_core::dto::{ForkDepthDto, ForkGistRequest};
-    use gistcord_core::wasm::fork_gist_impl;
-
+fn build_two_version_history() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let create_req = CreateGistRequest {
         title: "Original".to_owned(),
         ext: Some("rs".to_owned()),
@@ -871,7 +871,15 @@ fn fork_gist_full_and_shallow() -> TestResult {
     };
     let (_, maybe_hist2) =
         commit_draft_impl(&hist1, &draft_bytes, &serde_json::to_string(&commit_req)?)?;
-    let hist2 = maybe_hist2.ok_or("missing hist2")?;
+    maybe_hist2.ok_or_else(|| "missing hist2".into())
+}
+
+#[test]
+fn fork_gist_full_and_shallow() -> TestResult {
+    use gistcord_core::dto::{ForkDepthDto, ForkGistRequest};
+    use gistcord_core::wasm::fork_gist_impl;
+
+    let hist2 = build_two_version_history()?;
 
     let full_req = ForkGistRequest {
         author_id: "300".to_owned(),
