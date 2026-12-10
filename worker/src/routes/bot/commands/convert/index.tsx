@@ -1,5 +1,6 @@
 import { Command, CommandOption, InitialResponder } from "conducord";
 import { DateTime, Effect, Option } from "effect";
+import { ConvertMessage } from "@/components/convert/ConvertMessage";
 import { ConvertAutocomplete } from "@/features/convert/autocomplete";
 import { ConvertConstants } from "@/features/convert/constants";
 import { CurrencyConverter } from "@/features/convert/currency";
@@ -30,7 +31,6 @@ export default Command.make({
   },
   handler: ({ options }) =>
     Effect.gen(function* () {
-      const responder = yield* InitialResponder;
       const depsOpt = yield* Effect.serviceOption(ConvertDeps);
 
       const rateFetcher = Option.flatMap(depsOpt, (d) =>
@@ -43,7 +43,7 @@ export default Command.make({
 
       const isEphemeral = Option.getOrElse(options.ephemeral, () => false);
 
-      const payload = yield* ConvertDispatch.dispatchConversion(
+      const result = yield* ConvertDispatch.dispatchConversion(
         options.value,
         options.unit,
         isEphemeral,
@@ -51,6 +51,6 @@ export default Command.make({
         referenceUtc,
       );
 
-      yield* responder.reply(payload);
+      yield* InitialResponder.replyUi(<ConvertMessage result={result} />);
     }),
 });

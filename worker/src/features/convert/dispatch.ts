@@ -1,7 +1,5 @@
-import type { RenderableMessagePayload } from "conducord";
-import { Effect, Option, String as Str } from "effect";
+import { Data, Effect, Option, String as Str } from "effect";
 import type { DateTime } from "effect";
-import { ConvertEmbeds } from "@/components/convert/embeds";
 import { BaseCatalog, BaseConversionOutcome, BaseConverter } from "./base";
 import { ColorCatalog, ColorConversionOutcome, ColorConverter } from "./color";
 import { ComplexCatalog, ComplexConversionOutcome, ComplexConverter } from "./complex";
@@ -12,6 +10,21 @@ import { NumberFormatter } from "./format";
 import { PairParser, PairQuery } from "./parser";
 import { TimeZoneCatalog, TimeZoneConversionOutcome, TimeZoneConverter } from "./timezone";
 import { Units } from "./units";
+
+export type ConvertResult = Data.TaggedEnum<{
+  readonly Success: {
+    readonly title: string;
+    readonly description: string;
+    readonly isEphemeral: boolean;
+    readonly embedColor?: number;
+  };
+  readonly Error: {
+    readonly title: string;
+    readonly description: string;
+  };
+}>;
+
+export const ConvertResult = Data.taggedEnum<ConvertResult>();
 
 interface TokenDescriptor {
   readonly name: string;
@@ -40,36 +53,33 @@ const describeToken = (token: string): Option.Option<TokenDescriptor> =>
     ),
   );
 
-const renderUnitOutcome = (
-  outcome: ConversionOutcome,
-  isEphemeral: boolean,
-): RenderableMessagePayload =>
+const mapUnitOutcome = (outcome: ConversionOutcome, isEphemeral: boolean): ConvertResult =>
   ConversionOutcome.$match(outcome, {
     InvalidSyntax: ({ raw }) =>
-      ConvertEmbeds.error(
-        "Invalid Conversion Format",
-        `Could not parse \`${raw.slice(0, 80)}\`. Use \`from -> to\` (for example \`km -> mi\`, \`USD -> VND\`, \`hex -> int\`, \`hex -> dec\`, or \`ICT -> EST\`).`,
-      ),
+      ConvertResult.Error({
+        title: "Invalid Conversion Format",
+        description: `Could not parse \`${raw.slice(0, 80)}\`. Use \`from -> to\` (for example \`km -> mi\`, \`USD -> VND\`, \`hex -> int\`, \`hex -> dec\`, or \`ICT -> EST\`).`,
+      }),
     UnknownUnit: ({ token }) =>
-      ConvertEmbeds.error(
-        "Unknown Unit",
-        `Unrecognized unit \`${token.slice(0, 40)}\`. Pick a pair from autocomplete or run \`/convert help\`.`,
-      ),
+      ConvertResult.Error({
+        title: "Unknown Unit",
+        description: `Unrecognized unit \`${token.slice(0, 40)}\`. Pick a pair from autocomplete or run \`/convert help\`.`,
+      }),
     IncompatibleDimensions: ({ from, to }) =>
-      ConvertEmbeds.error(
-        "Incompatible Units",
-        `Cannot convert **${from.name}** (${from.dimension}) to **${to.name}** (${to.dimension}).`,
-      ),
+      ConvertResult.Error({
+        title: "Incompatible Units",
+        description: `Cannot convert **${from.name}** (${from.dimension}) to **${to.name}** (${to.dimension}).`,
+      }),
     InvalidValue: ({ input, from, to }) =>
-      ConvertEmbeds.error(
-        "Invalid Input Value",
-        `Cannot convert \`${NumberFormatter.format(input)}\` from **${from.name}** to **${to.name}** (division by zero or non-finite result).`,
-      ),
+      ConvertResult.Error({
+        title: "Invalid Input Value",
+        description: `Cannot convert \`${NumberFormatter.format(input)}\` from **${from.name}** to **${to.name}** (division by zero or non-finite result).`,
+      }),
     InvalidValueType: ({ raw, expected }) =>
-      ConvertEmbeds.error(
-        "Invalid Value Type",
-        `\`${raw.slice(0, 60)}\` is not a valid value. Expected ${expected}.`,
-      ),
+      ConvertResult.Error({
+        title: "Invalid Value Type",
+        description: `\`${raw.slice(0, 60)}\` is not a valid value. Expected ${expected}.`,
+      }),
     Success: ({ input, output, from, to, linearFactor }) => {
       const equation = NumberFormatter.formatEquation(input, output, from, to);
       const legend = NumberFormatter.formatUnitLegend(from, to);
@@ -80,7 +90,7 @@ const renderUnitOutcome = (
           `1 ${from.symbol} = ${NumberFormatter.format(factor)} ${to.symbol}\n${legend}`,
       });
 
-      return ConvertEmbeds.success(equation, description, isEphemeral);
+      return ConvertResult.Success({ title: equation, description, isEphemeral });
     },
   });
 
@@ -91,7 +101,7 @@ const dispatchPair = (
   isEphemeral: boolean,
   rateFetcher: CurrencyRateFetcher,
   referenceUtc: DateTime.Utc,
-): Effect.Effect<RenderableMessagePayload> => {
+): Effect.Effect<ConvertResult> => {
   const leftCurrency = CurrencyCatalog.lookup(left);
   const rightCurrency = CurrencyCatalog.lookup(right);
 
@@ -100,10 +110,10 @@ const dispatchPair = (
 
     if (Option.isNone(parsedNumber)) {
       return Effect.succeed(
-        ConvertEmbeds.error(
-          "Invalid Value Type",
-          `\`${rawValue.slice(0, 60)}\` is not a valid number for **${leftCurrency.value.name} -> ${rightCurrency.value.name}**. Expected a finite decimal number (e.g. \`100\`, \`19.99\`).`,
-        ),
+        ConvertResult.Error({
+          title: "Invalid Value Type",
+          description: `\`${rawValue.slice(0, 60)}\` is not a valid number for **${leftCurrency.value.name} -> ${rightCurrency.value.name}**. Expected a finite decimal number (e.g. \`100\`, \`19.99\`).`,
+        }),
       );
     }
 
@@ -125,14 +135,18 @@ const dispatchPair = (
 
         const factorLine = `1 ${result.from.code} = ${NumberFormatter.format(result.rate)} ${result.to.code}`;
 
-        return ConvertEmbeds.success(title, `${factorLine}\n${legend}`, isEphemeral);
+        return ConvertResult.Success({
+          title,
+          description: `${factorLine}\n${legend}`,
+          isEphemeral,
+        });
       }),
       Effect.catchTag("CurrencyFetchError", ({ reason }) =>
         Effect.succeed(
-          ConvertEmbeds.error(
-            "Currency Rate Unavailable",
-            `Could not fetch live exchange rate: ${reason}.`,
-          ),
+          ConvertResult.Error({
+            title: "Currency Rate Unavailable",
+            description: `Could not fetch live exchange rate: ${reason}.`,
+          }),
         ),
       ),
     );
@@ -147,17 +161,17 @@ const dispatchPair = (
     return Effect.succeed(
       ColorConversionOutcome.$match(outcome, {
         InvalidValueType: ({ raw, from }) =>
-          ConvertEmbeds.error(
-            "Invalid Value Type",
-            `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** value. Examples: \`#5865F2\`, \`5793266\`, \`rgb(88, 101, 242)\`, \`hsl(235, 86%, 65%)\`, \`cmyk(64%, 58%, 0%, 5%)\`, \`oklch(0.585 0.204 273.5)\`.`,
-          ),
+          ConvertResult.Error({
+            title: "Invalid Value Type",
+            description: `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** value. Examples: \`#5865F2\`, \`5793266\`, \`rgb(88, 101, 242)\`, \`hsl(235, 86%, 65%)\`, \`cmyk(64%, 58%, 0%, 5%)\`, \`oklch(0.585 0.204 273.5)\`.`,
+          }),
         Success: ({ inputFormatted, outputFormatted, rgbInt, from, to }) =>
-          ConvertEmbeds.success(
-            ColorConverter.formatEquation(inputFormatted, outputFormatted),
-            ColorConverter.formatLegend(from, to),
+          ConvertResult.Success({
+            title: ColorConverter.formatEquation(inputFormatted, outputFormatted),
+            description: ColorConverter.formatLegend(from, to),
             isEphemeral,
-            rgbInt,
-          ),
+            embedColor: rgbInt,
+          }),
       }),
     );
   }
@@ -171,16 +185,16 @@ const dispatchPair = (
     return Effect.succeed(
       ComplexConversionOutcome.$match(outcome, {
         InvalidValueType: ({ raw, from }) =>
-          ConvertEmbeds.error(
-            "Invalid Value Type",
-            `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** value. Use \`3+4i\` / \`3+4j\`, \`5 @ 45\`, \`5 < 45\`, \`5∠45°\`, \`5(cos 45° + i sin 45°)\`, or \`5e^(0.785i)\`.`,
-          ),
+          ConvertResult.Error({
+            title: "Invalid Value Type",
+            description: `\`${raw.slice(0, 60)}\` is not a valid **${from.name}** value. Use \`3+4i\` / \`3+4j\`, \`5 @ 45\`, \`5 < 45\`, \`5∠45°\`, \`5(cos 45° + i sin 45°)\`, or \`5e^(0.785i)\`.`,
+          }),
         Success: ({ inputFormatted, outputFormatted, from, to }) =>
-          ConvertEmbeds.success(
-            ComplexConverter.formatEquation(inputFormatted, outputFormatted),
-            ComplexConverter.formatLegend(from, to),
+          ConvertResult.Success({
+            title: ComplexConverter.formatEquation(inputFormatted, outputFormatted),
+            description: ComplexConverter.formatLegend(from, to),
             isEphemeral,
-          ),
+          }),
       }),
     );
   }
@@ -194,16 +208,16 @@ const dispatchPair = (
     return Effect.succeed(
       BaseConversionOutcome.$match(outcome, {
         InvalidValueType: ({ raw, from, to }) =>
-          ConvertEmbeds.error(
-            "Invalid Value Type",
-            `\`${raw.slice(0, 60)}\` is not valid for **${from.name} -> ${to.name}**. Use valid digits for ${from.name} (Roman numerals support 1-3999).`,
-          ),
+          ConvertResult.Error({
+            title: "Invalid Value Type",
+            description: `\`${raw.slice(0, 60)}\` is not valid for **${from.name} -> ${to.name}**. Use valid digits for ${from.name} (Roman numerals support 1-3999).`,
+          }),
         Success: ({ inputFormatted, outputFormatted, from, to }) =>
-          ConvertEmbeds.success(
-            BaseConverter.formatEquation(inputFormatted, outputFormatted, from, to),
-            BaseConverter.formatLegend(from, to),
+          ConvertResult.Success({
+            title: BaseConverter.formatEquation(inputFormatted, outputFormatted, from, to),
+            description: BaseConverter.formatLegend(from, to),
             isEphemeral,
-          ),
+          }),
       }),
     );
   }
@@ -226,16 +240,16 @@ const dispatchPair = (
     return Effect.succeed(
       TimeZoneConversionOutcome.$match(outcome, {
         InvalidValueType: ({ raw }) =>
-          ConvertEmbeds.error(
-            "Invalid Value Type",
-            `\`${raw.slice(0, 60)}\` is not a valid time or timestamp. Use \`now\`, \`14:30\`, \`9:30pm\`, \`2026-12-08 14:30\`, Unix seconds/ms, or \`<t:unix>\`.`,
-          ),
+          ConvertResult.Error({
+            title: "Invalid Value Type",
+            description: `\`${raw.slice(0, 60)}\` is not a valid time or timestamp. Use \`now\`, \`14:30\`, \`9:30pm\`, \`2026-12-08 14:30\`, Unix seconds/ms, or \`<t:unix>\`.`,
+          }),
         Success: ({ fromZoned, toZoned, from, to }) =>
-          ConvertEmbeds.success(
-            TimeZoneConverter.formatEquation(fromZoned, toZoned, from, to),
-            TimeZoneConverter.formatDescription(fromZoned, toZoned, from, to),
+          ConvertResult.Success({
+            title: TimeZoneConverter.formatEquation(fromZoned, toZoned, from, to),
+            description: TimeZoneConverter.formatDescription(fromZoned, toZoned, from, to),
             isEphemeral,
-          ),
+          }),
       }),
     );
   }
@@ -245,10 +259,10 @@ const dispatchPair = (
 
     if (Option.isNone(parsedNumber)) {
       return Effect.succeed(
-        ConvertEmbeds.error(
-          "Invalid Value Type",
-          `\`${rawValue.slice(0, 60)}\` is not a valid number for **${leftUnit.value.name} -> ${rightUnit.value.name}**. Expected a finite decimal number (e.g. \`42\`, \`3.14\`, \`1.5e-3\`).`,
-        ),
+        ConvertResult.Error({
+          title: "Invalid Value Type",
+          description: `\`${rawValue.slice(0, 60)}\` is not a valid number for **${leftUnit.value.name} -> ${rightUnit.value.name}**. Expected a finite decimal number (e.g. \`42\`, \`3.14\`, \`1.5e-3\`).`,
+        }),
       );
     }
 
@@ -258,7 +272,7 @@ const dispatchPair = (
       onSome: (pair) => ConvertEngine.convertPair(parsedNumber.value, pair),
     });
 
-    return Effect.succeed(renderUnitOutcome(outcome, isEphemeral));
+    return Effect.succeed(mapUnitOutcome(outcome, isEphemeral));
   }
 
   const leftDesc = describeToken(left);
@@ -266,17 +280,17 @@ const dispatchPair = (
 
   if (Option.isSome(leftDesc) && Option.isSome(rightDesc)) {
     return Effect.succeed(
-      ConvertEmbeds.error(
-        "Incompatible Units",
-        `Cannot convert **${leftDesc.value.name}** (${leftDesc.value.domain}) to **${rightDesc.value.name}** (${rightDesc.value.domain}).`,
-      ),
+      ConvertResult.Error({
+        title: "Incompatible Units",
+        description: `Cannot convert **${leftDesc.value.name}** (${leftDesc.value.domain}) to **${rightDesc.value.name}** (${rightDesc.value.domain}).`,
+      }),
     );
   }
 
   const missingToken = Option.isNone(leftDesc) ? left : right;
 
   return Effect.succeed(
-    renderUnitOutcome(ConversionOutcome.UnknownUnit({ token: missingToken }), isEphemeral),
+    mapUnitOutcome(ConversionOutcome.UnknownUnit({ token: missingToken }), isEphemeral),
   );
 };
 
@@ -286,20 +300,20 @@ const dispatchConversion = (
   isEphemeral: boolean,
   rateFetcher: CurrencyRateFetcher,
   referenceUtc: DateTime.Utc,
-): Effect.Effect<RenderableMessagePayload> =>
+): Effect.Effect<ConvertResult> =>
   PairQuery.$match(PairParser.parse(rawPair), {
     Empty: () =>
       Effect.succeed(
-        renderUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
+        mapUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
       ),
     Single: () =>
       Effect.succeed(
-        renderUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
+        mapUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
       ),
     Pair: ({ left, right }) => {
       if (left.length === 0 || right.length === 0) {
         return Effect.succeed(
-          renderUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
+          mapUnitOutcome(ConversionOutcome.InvalidSyntax({ raw: rawPair }), isEphemeral),
         );
       }
 
