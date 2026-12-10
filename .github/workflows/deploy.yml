@@ -43,13 +43,17 @@ jobs:
         run: bun run generate
 
       - name: Register Discord slash commands
-        if: ${{ secrets.DISCORD_APPLICATION_ID != '' && secrets.DISCORD_BOT_TOKEN != '' }}
         working-directory: worker
         env:
           DISCORD_APPLICATION_ID: ${{ secrets.DISCORD_APPLICATION_ID }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
-        run: bun run register
+        run: |
+          if [ -n "$DISCORD_APPLICATION_ID" ] && [ -n "$DISCORD_BOT_TOKEN" ]; then
+            bun run register
+          else
+            echo "Skipping Discord slash command registration (secrets not configured)."
+          fi
 
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v4
