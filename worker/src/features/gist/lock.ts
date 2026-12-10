@@ -1,71 +1,73 @@
 import { Ui } from "conducord/ui";
-import { Data, Effect, Match, Option, Schema } from "effect";
-import type { Message } from "effecord/model/message";
+import { Data, Effect, Match, Option, Predicate } from "effect";
 import type { WorkerEnv } from "@/env";
 import { AnchorToken } from "@/shared/anchor";
 import { AttachmentCache } from "@/shared/cache";
 import { DiscordConstants } from "@/shared/constants";
-import { DiscordClient, WebhookExpiredError } from "@/shared/discord";
+import { DiscordClient, type MessageWithFiles, WebhookExpiredError } from "@/shared/discord";
 import { Gzip } from "@/shared/gzip";
 import { GistConstants } from "./constants";
-import { GistAuth, PrincipalSchema } from "./domain";
+import { GistAuth, type Principal } from "./domain";
 import { GistPayloads } from "@/components/gist/payloads";
-import { LockTransport, LockTransportSchema } from "./transport";
+import { LockTransport } from "./transport";
 import {
   type CardRender,
-  CardRenderSchema,
   CommitOutcome,
   GistCore,
-  StaleConflictSchema,
+  isCardRender,
+  isPrincipal,
+  isStaleConflict,
+  type StaleConflict,
 } from "./wasm";
 
-export const LockCommitRequestSchema = Schema.Struct({
-  transport: LockTransportSchema,
-  originMsgId: Schema.String,
-  draftUrl: Schema.String,
-  draftAttachmentId: Schema.NullOr(Schema.String),
-  expectedDraftHash: Schema.String,
-  authorId: Schema.String,
-  authorName: Schema.String,
-  memberRoleIds: Schema.Array(Schema.String),
-  memberIsModerator: Schema.Boolean,
-  timestamp: Schema.Finite,
-});
+export interface LockCommitRequest {
+  readonly transport: LockTransport;
+  readonly originMsgId: string;
+  readonly draftUrl: string;
+  readonly draftAttachmentId: string | null;
+  readonly expectedDraftHash: string;
+  readonly authorId: string;
+  readonly authorName: string;
+  readonly memberRoleIds: ReadonlyArray<string>;
+  readonly memberIsModerator: boolean;
+  readonly timestamp: number;
+}
 
-export type LockCommitRequest = typeof LockCommitRequestSchema.Type;
+export interface LockSettingsRequest {
+  readonly transport: LockTransport;
+  readonly originMsgId: string;
+  readonly actorId: string;
+  readonly actorIsModerator: boolean;
+  readonly title: string;
+  readonly ext: string | null;
+  readonly deadlineChoice: string | null;
+  readonly allowedEditors: ReadonlyArray<Principal>;
+  readonly editable: boolean | null;
+  readonly timestamp: number;
+}
 
-export const LockSettingsRequestSchema = Schema.Struct({
-  transport: LockTransportSchema,
-  originMsgId: Schema.String,
-  actorId: Schema.String,
-  actorIsModerator: Schema.Boolean,
-  title: Schema.String,
-  ext: Schema.NullOr(Schema.String),
-  deadlineChoice: Schema.NullOr(Schema.String),
-  allowedEditors: Schema.Array(PrincipalSchema),
-  editable: Schema.NullOr(Schema.Boolean),
-  timestamp: Schema.Finite,
-});
-
-export type LockSettingsRequest = typeof LockSettingsRequestSchema.Type;
-
-export const LockResponseSchema = Schema.Union([
-  Schema.TaggedStruct("Committed", {
-    card: CardRenderSchema,
-    previousHash: Schema.String,
-    previousVersion: Schema.Finite,
-  }),
-  Schema.TaggedStruct("StaleConflict", { conflict: StaleConflictSchema }),
-  Schema.TaggedStruct("AnchorExpired", {
-    unsavedContent: Schema.String,
-    unsavedMessage: Schema.String,
-    inlineOk: Schema.Boolean,
-  }),
-  Schema.TaggedStruct("SettingsUpdated", { card: CardRenderSchema }),
-  Schema.TaggedStruct("Rejected", { code: Schema.String, message: Schema.String }),
-]);
-
-export type LockResponse = typeof LockResponseSchema.Type;
+export type LockResponse = Data.TaggedEnum<{
+  readonly Committed: {
+    readonly card: CardRender;
+    readonly previousHash: string;
+    readonly previousVersion: number;
+  };
+  readonly StaleConflict: {
+    readonly conflict: StaleConflict;
+  };
+  readonly AnchorExpired: {
+    readonly unsavedContent: string;
+    readonly unsavedMessage: string;
+    readonly inlineOk: boolean;
+  };
+  readonly SettingsUpdated: {
+    readonly card: CardRender;
+  };
+  readonly Rejected: {
+    readonly code: string;
+    readonly message: string;
+  };
+}>;
 
 export const LockResponse = Data.taggedEnum<LockResponse>();
 
@@ -84,16 +86,156 @@ interface CommittedHeadState {
   readonly historyAttachmentUrl: Option.Option<string>;
 }
 
-const decodeCommitRequest = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(LockCommitRequestSchema),
-);
+const isFiniteNumber = (value: unknown): value is number =>
+  Predicate.isNumber(value) && Number.isFinite(value);
 
-const decodeSettingsRequest = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(LockSettingsRequestSchema),
-);
+const isNullableString = (value: unknown): value is string | null =>
+  value === null || Predicate.isString(value);
 
-const encodeLockResponse = Schema.encodeEffect(Schema.fromJsonString(LockResponseSchema));
-const decodeLockResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(LockResponseSchema));
+const isNullableBoolean = (value: unknown): value is boolean | null =>
+  value === null || Predicate.isBoolean(value);
+
+const isStringArray = (value: unknown): value is ReadonlyArray<string> =>
+  Array.isArray(value) && value.every(Predicate.isString);
+
+const isFiniteArray = (value: unknown): value is ReadonlyArray<number> =>
+  Array.isArray(value) && value.every(isFiniteNumber);
+
+const isLockTransport = (value: unknown): value is LockTransport => {
+  if (!Predicate.isObject(value)) {
+    return false;
+  }
+
+  const record = value;
+
+  if (Predicate.isTagged(value, "BotChannel")) {
+    return Predicate.isString(record.channelId);
+  }
+
+  if (Predicate.isTagged(value, "WebhookAnchor")) {
+    return Predicate.isString(record.applicationId) && isFiniteArray(record.encryptedAnchor);
+  }
+
+  return false;
+};
+
+const isLockCommitRequest = (value: unknown): value is LockCommitRequest =>
+  Predicate.isObject(value) &&
+  isLockTransport(value.transport) &&
+  Predicate.isString(value.originMsgId) &&
+  Predicate.isString(value.draftUrl) &&
+  isNullableString(value.draftAttachmentId) &&
+  Predicate.isString(value.expectedDraftHash) &&
+  Predicate.isString(value.authorId) &&
+  Predicate.isString(value.authorName) &&
+  isStringArray(value.memberRoleIds) &&
+  Predicate.isBoolean(value.memberIsModerator) &&
+  isFiniteNumber(value.timestamp);
+
+const isLockSettingsRequest = (value: unknown): value is LockSettingsRequest =>
+  Predicate.isObject(value) &&
+  isLockTransport(value.transport) &&
+  Predicate.isString(value.originMsgId) &&
+  Predicate.isString(value.actorId) &&
+  Predicate.isBoolean(value.actorIsModerator) &&
+  Predicate.isString(value.title) &&
+  isNullableString(value.ext) &&
+  isNullableString(value.deadlineChoice) &&
+  Array.isArray(value.allowedEditors) &&
+  value.allowedEditors.every(isPrincipal) &&
+  isNullableBoolean(value.editable) &&
+  isFiniteNumber(value.timestamp);
+
+const isLockResponse = (value: unknown): value is LockResponse => {
+  if (!Predicate.isObject(value)) {
+    return false;
+  }
+
+  const record = value;
+
+  if (Predicate.isTagged(value, "Committed")) {
+    return (
+      isCardRender(record.card) &&
+      Predicate.isString(record.previousHash) &&
+      isFiniteNumber(record.previousVersion)
+    );
+  }
+
+  if (Predicate.isTagged(value, "StaleConflict")) {
+    return isStaleConflict(record.conflict);
+  }
+
+  if (Predicate.isTagged(value, "AnchorExpired")) {
+    return (
+      Predicate.isString(record.unsavedContent) &&
+      Predicate.isString(record.unsavedMessage) &&
+      Predicate.isBoolean(record.inlineOk)
+    );
+  }
+
+  if (Predicate.isTagged(value, "SettingsUpdated")) {
+    return isCardRender(record.card);
+  }
+
+  if (Predicate.isTagged(value, "Rejected")) {
+    return Predicate.isString(record.code) && Predicate.isString(record.message);
+  }
+
+  return false;
+};
+
+const decodeCommitRequest = (text: string): Effect.Effect<LockCommitRequest, GistLockError> =>
+  Effect.try({
+    try: (): Option.Option<LockCommitRequest> => {
+      const parsed: unknown = JSON.parse(text);
+
+      return isLockCommitRequest(parsed) ? Option.some(parsed) : Option.none();
+    },
+    catch: (cause) => new GistLockError({ reason: "Invalid commit request JSON", cause }),
+  }).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.fail(new GistLockError({ reason: "Invalid commit request structure" })),
+        onSome: Effect.succeed,
+      }),
+    ),
+  );
+
+const decodeSettingsRequest = (text: string): Effect.Effect<LockSettingsRequest, GistLockError> =>
+  Effect.try({
+    try: (): Option.Option<LockSettingsRequest> => {
+      const parsed: unknown = JSON.parse(text);
+
+      return isLockSettingsRequest(parsed) ? Option.some(parsed) : Option.none();
+    },
+    catch: (cause) => new GistLockError({ reason: "Invalid settings request JSON", cause }),
+  }).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.fail(new GistLockError({ reason: "Invalid settings request structure" })),
+        onSome: Effect.succeed,
+      }),
+    ),
+  );
+
+const decodeLockResponse = (text: string): Effect.Effect<LockResponse, GistLockError> =>
+  Effect.try({
+    try: (): Option.Option<LockResponse> => {
+      const parsed: unknown = JSON.parse(text);
+
+      return isLockResponse(parsed) ? Option.some(parsed) : Option.none();
+    },
+    catch: (cause) => new GistLockError({ reason: "Invalid DO response JSON", cause }),
+  }).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.fail(new GistLockError({ reason: "Invalid DO response structure" })),
+        onSome: Effect.succeed,
+      }),
+    ),
+  );
 
 const checkEditorAccess = (params: {
   readonly authorId: string;
@@ -253,7 +395,7 @@ const recordCommittedHead = (
     readonly title: string;
     readonly ext: string;
   },
-  patchedMessage: Message,
+  patchedMessage: MessageWithFiles,
 ): void => {
   const historyUrl = DiscordClient.extractFileAttachment(
     patchedMessage,
@@ -565,11 +707,10 @@ export class GistLockDO {
                 }),
               ),
             ),
-            Effect.flatMap(encodeLockResponse),
           ),
         );
 
-        return DiscordClient.jsonResponse(result, DiscordConstants.STATUS_OK);
+        return DiscordClient.jsonResponse(JSON.stringify(result), DiscordConstants.STATUS_OK);
       });
     }
 
@@ -588,11 +729,10 @@ export class GistLockDO {
                 }),
               ),
             ),
-            Effect.flatMap(encodeLockResponse),
           ),
         );
 
-        return DiscordClient.jsonResponse(result, DiscordConstants.STATUS_OK);
+        return DiscordClient.jsonResponse(JSON.stringify(result), DiscordConstants.STATUS_OK);
       });
     }
 
@@ -627,11 +767,7 @@ const sendLockRequest = (
       catch: (cause) => new GistLockError({ reason: "Failed to read DO response", cause }),
     });
 
-    return yield* decodeLockResponse(text).pipe(
-      Effect.mapError(
-        (cause) => new GistLockError({ reason: "Invalid DO response schema", cause }),
-      ),
-    );
+    return yield* decodeLockResponse(text);
   });
 
 export const GistLock = {

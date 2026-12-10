@@ -18,6 +18,7 @@ import {
   DiscordClient,
   type DiscordHttpError,
   type ExtractedAttachment,
+  type MessageWithFiles,
   type WebhookExpiredError,
 } from "@/shared/discord";
 import { type DecompressionLimitError, Gzip, type GzipError } from "@/shared/gzip";
@@ -91,7 +92,7 @@ const fetchAndInflateAttachment = (
   });
 
 const loadHistoryFromMessage = (
-  message: Message,
+  message: MessageWithFiles,
   fetcher?: typeof fetch,
 ): Effect.Effect<
   { readonly raw: Uint8Array; readonly gzipBytes: number },
@@ -112,7 +113,7 @@ const loadHistoryByMessageId = (
   messageId: string,
 ): Effect.Effect<
   { readonly raw: Uint8Array; readonly gzipBytes: number },
-  DiscordHttpError | Schema.SchemaError | InteractionContextError | AttachmentLoadError,
+  DiscordHttpError | InteractionContextError | AttachmentLoadError,
   YaubEnv
 > =>
   Effect.gen(function* () {
@@ -134,11 +135,7 @@ const loadHistoryByWebhookToken = (
   interactionToken: string,
 ): Effect.Effect<
   { readonly raw: Uint8Array; readonly gzipBytes: number },
-  | WebhookExpiredError
-  | DiscordHttpError
-  | Schema.SchemaError
-  | InteractionContextError
-  | AttachmentLoadError,
+  WebhookExpiredError | DiscordHttpError | InteractionContextError | AttachmentLoadError,
   YaubEnv
 > =>
   Effect.gen(function* () {
@@ -155,7 +152,7 @@ const loadHistoryByWebhookToken = (
   });
 
 const loadDraftFromMessage = (
-  message: Message,
+  message: MessageWithFiles,
   fetcher?: typeof fetch,
 ): Effect.Effect<
   { readonly raw: Uint8Array; readonly attachment: ExtractedAttachment },
@@ -175,7 +172,7 @@ const loadDraftFromMessage = (
   });
 
 const loadAnchorFromMessage = (
-  message: Message,
+  message: MessageWithFiles,
   fetcher?: typeof fetch,
 ): Effect.Effect<Uint8Array, InteractionContextError | AttachmentFetchError> =>
   Option.match(DiscordClient.extractFileAttachment(message, GistConstants.ANCHOR_FILENAME), {
