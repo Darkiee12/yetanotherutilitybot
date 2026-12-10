@@ -15,6 +15,7 @@
     "node_modules/**",
     "dist/**",
     "**/pkg/**",
-    "tools/oxlint/anti-slop/**"
+    "tools/oxlint/anti-slop/**",
+    "**/*.gen.ts"
   ]
 }

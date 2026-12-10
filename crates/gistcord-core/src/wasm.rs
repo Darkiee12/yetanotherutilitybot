@@ -57,7 +57,9 @@ pub fn create_gist_impl(req_json: &str) -> Result<(WasmResponse, Vec<u8>), CoreE
     let content = GistContent::parse(&req.content)?;
 
     let commit_msg = match req.commit_message.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => CommitMessage::parse_or_default(Some(raw), &title, &ext)?,
+        Some(raw) if !raw.trim().is_empty() => {
+            CommitMessage::parse_or_default(Some(raw), &title, &ext)?
+        }
         _ => CommitMessage::initial_for(&title, &ext),
     };
     let hash = CommitHash::compute(GENESIS_PARENT_HASH, author_id, req.timestamp, &content);
@@ -690,7 +692,6 @@ pub fn inspect_metadata_impl(
     })
 }
 
-
 fn resolve_fork_target(
     history_bytes: &[u8],
     source: &HistoryFile,
@@ -748,9 +749,13 @@ pub fn fork_gist_impl(
         }
         ForkDepthDto::Shallow => {
             let source_hash = target_hash_hex;
-            let raw_msg = format!("Forked from {} ({source_hash})", source.metadata.title.as_str());
+            let raw_msg = format!(
+                "Forked from {} ({source_hash})",
+                source.metadata.title.as_str()
+            );
             let commit_msg = CommitMessage::parse_or_default(Some(&raw_msg), &title, &ext)?;
-            let hash = CommitHash::compute(GENESIS_PARENT_HASH, author_id, req.timestamp, &head_content);
+            let hash =
+                CommitHash::compute(GENESIS_PARENT_HASH, author_id, req.timestamp, &head_content);
             let added = head_content.line_count();
             vec![CommitRecord {
                 version: Version::FIRST,
@@ -792,7 +797,13 @@ pub fn fork_gist_impl(
         payload_bytes: &head.payload_bytes,
     };
     let commit_count = u32::try_from(commits.len()).map_err(|_| CoreError::LengthOverflow)?;
-    let card = Renderer::public_card(&meta_ref, &head_ref, commit_count, head_content.as_str(), req.timestamp)?;
+    let card = Renderer::public_card(
+        &meta_ref,
+        &head_ref,
+        commit_count,
+        head_content.as_str(),
+        req.timestamp,
+    )?;
 
     let history = HistoryFile {
         metadata: Metadata {
