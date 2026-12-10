@@ -119,9 +119,9 @@ const handleCommitButton = (
 
       yield* LockResponse.$match(result, {
         Committed: ({ card, previousHash, previousVersion }) =>
-          HandlerContext.patchOriginalV2(
+          HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.ephemeralNoticeComponents(
+            GistPayloads.notice(
               `Committed v${card.version}`,
               formatCommitNoticeBody({
                 title: card.title,
@@ -136,16 +136,16 @@ const handleCommitButton = (
             ),
           ),
         StaleConflict: ({ conflict }) =>
-          HandlerContext.patchOriginalV1(interaction, GistPayloads.staleConflictV1(conflict)),
+          HandlerContext.patchOriginalUi(interaction, GistPayloads.staleConflict(conflict)),
         AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
-          HandlerContext.patchOriginalV1(
+          HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
+            GistPayloads.anchorExpired({ unsavedContent, unsavedMessage, inlineOk }),
           ),
         SettingsUpdated: ({ card }) =>
-          HandlerContext.patchOriginalV2(
+          HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.ephemeralNoticeComponents(
+            GistPayloads.notice(
               "Updated",
               `Updated **${card.title}**.`,
               GistConstants.ACCENT_PREVIEW,

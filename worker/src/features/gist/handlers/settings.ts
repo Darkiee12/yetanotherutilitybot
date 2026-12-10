@@ -19,7 +19,6 @@ import { HandlerContext } from "./context";
 const handleSettingButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
     const { fetcher } = yield* YaubEnv;
-    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     const message = yield* HandlerContext.extractMessage(interaction);
     const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
@@ -27,7 +26,7 @@ const handleSettingButton = (interaction: MessageComponentInteraction) =>
 
     yield* GistSurface.canManageSettings(surface, head.createdById);
 
-    yield* responder.modal(GistPayloads.settingsModal(String(message.id), head, surface));
+    yield* InitialResponder.modalUi(GistPayloads.settingsModal(String(message.id), head, surface));
   }).pipe(
     Effect.catch((err) => {
       const msg = Predicate.hasProperty(err, "reason")
@@ -109,29 +108,29 @@ const handleSettingModalSubmit = (interaction: ModalSubmitInteraction, originMsg
 
             yield* LockResponse.$match(result, {
               SettingsUpdated: ({ card }) =>
-                HandlerContext.patchOriginalV2(
+                HandlerContext.patchOriginalUi(
                   interaction,
-                  GistPayloads.ephemeralNoticeComponents(
+                  GistPayloads.notice(
                     "Settings Updated",
                     `Updated settings for **${card.title}** (\`${card.ext}\`).`,
                     GistConstants.ACCENT_PREVIEW,
                   ),
                 ),
               Committed: ({ card }) =>
-                HandlerContext.patchOriginalV2(
+                HandlerContext.patchOriginalUi(
                   interaction,
-                  GistPayloads.ephemeralNoticeComponents(
+                  GistPayloads.notice(
                     "Updated",
                     `Updated **${card.title}**.`,
                     GistConstants.ACCENT_PREVIEW,
                   ),
                 ),
               StaleConflict: ({ conflict }) =>
-                HandlerContext.patchOriginalV1(interaction, GistPayloads.staleConflictV1(conflict)),
+                HandlerContext.patchOriginalUi(interaction, GistPayloads.staleConflict(conflict)),
               AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
-                HandlerContext.patchOriginalV1(
+                HandlerContext.patchOriginalUi(
                   interaction,
-                  GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
+                  GistPayloads.anchorExpired({ unsavedContent, unsavedMessage, inlineOk }),
                 ),
               Rejected: ({ message: reason }) =>
                 HandlerContext.patchOriginalError(interaction, "Settings Rejected", reason),
@@ -171,29 +170,29 @@ const handleSettingModalSubmit = (interaction: ModalSubmitInteraction, originMsg
 
             yield* LockResponse.$match(result, {
               SettingsUpdated: ({ card }) =>
-                HandlerContext.sendFollowupV2(
+                HandlerContext.sendFollowupUi(
                   interaction,
-                  GistPayloads.ephemeralNoticeComponents(
+                  GistPayloads.notice(
                     "Settings Updated",
                     `Updated settings for **${card.title}** (\`${card.ext}\`).`,
                     GistConstants.ACCENT_PREVIEW,
                   ),
                 ),
               Committed: ({ card }) =>
-                HandlerContext.sendFollowupV2(
+                HandlerContext.sendFollowupUi(
                   interaction,
-                  GistPayloads.ephemeralNoticeComponents(
+                  GistPayloads.notice(
                     "Updated",
                     `Updated **${card.title}**.`,
                     GistConstants.ACCENT_PREVIEW,
                   ),
                 ),
               StaleConflict: ({ conflict }) =>
-                HandlerContext.sendFollowupV1(interaction, GistPayloads.staleConflictV1(conflict)),
+                HandlerContext.sendFollowupUi(interaction, GistPayloads.staleConflict(conflict)),
               AnchorExpired: ({ unsavedContent, unsavedMessage, inlineOk }) =>
-                HandlerContext.sendFollowupV1(
+                HandlerContext.sendFollowupUi(
                   interaction,
-                  GistPayloads.anchorExpiredV1({ unsavedContent, unsavedMessage, inlineOk }),
+                  GistPayloads.anchorExpired({ unsavedContent, unsavedMessage, inlineOk }),
                 ),
               Rejected: ({ message: reason }) =>
                 HandlerContext.sendFollowupError(interaction, "Settings Rejected", reason),

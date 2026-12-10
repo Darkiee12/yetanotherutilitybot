@@ -1,4 +1,6 @@
-import { InitialResponder } from "conducord";
+import type { Types } from "effect";
+import { InitialResponder, type UiValidationError } from "conducord";
+import { Ui, type UiNode } from "conducord/ui";
 import { Data, Effect, Option, Predicate, Redacted, type Schema } from "effect";
 import {
   type ContextualInteraction,
@@ -7,8 +9,9 @@ import {
   type MessageComponentInteraction,
   type ModalSubmitInteraction,
 } from "effecord/model/interaction";
-import type { Embed, Message, MessageComponent } from "effecord/model/message";
-import type { UploadFile } from "effecord/rest";
+import type { Message } from "effecord/model/message";
+import type { EditWebhookMessageBody, ExecuteWebhookBody, UploadFile } from "effecord/rest";
+import { DiscordConstants } from "@/shared/constants";
 import { YaubEnv } from "@/services";
 import { AttachmentCache, type AttachmentFetchError } from "@/shared/cache";
 import {
@@ -186,56 +189,41 @@ const loadAnchorFromMessage = (
   });
 
 const replyEphemeralError = (heading: string, message: string) =>
-  Effect.gen(function* () {
-    const responder = yield* InitialResponder;
+  InitialResponder.replyUi(GistPayloads.notice(heading, message, GistConstants.ACCENT_ERROR));
 
-    yield* responder.reply({
-      components: GistPayloads.ephemeralNoticeComponents(
-        heading,
-        message,
-        GistConstants.ACCENT_ERROR,
-      ),
-      componentsV2: true,
-      ephemeral: true,
-    });
-  });
-
-const patchOriginalV2 = (
+const patchOriginalUi = (
   interaction: NonPingInteraction,
-  components: ReadonlyArray<MessageComponent>,
+  node: UiNode,
   files?: ReadonlyArray<UploadFile>,
   clearAttachments: boolean = false,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
+): Effect.Effect<
+  void,
+  UiValidationError | Schema.SchemaError | WebhookExpiredError | DiscordHttpError,
+  YaubEnv
+> =>
   Effect.gen(function* () {
     const { env, fetcher } = yield* YaubEnv;
+    const compiled = yield* Ui.toEditWebhookMessageBody(node);
+
+    const body: EditWebhookMessageBody = clearAttachments
+      ? {
+          ...compiled.body,
+          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+          attachments: [],
+        }
+      : {
+          ...compiled.body,
+          allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+        };
+
+    const mergedFiles = files !== undefined ? [...compiled.files, ...files] : compiled.files;
 
     yield* DiscordClient.editOriginalResponse({
       apiBase: env.DISCORD_API_BASE,
       applicationId: env.DISCORD_APPLICATION_ID,
       interactionToken: Redacted.value(interaction.token),
-      body: GistPayloads.webhookPatchV2Body(components, clearAttachments),
-      files,
-      fetcher,
-    });
-  });
-
-const patchOriginalV1 = (
-  interaction: NonPingInteraction,
-  payload: {
-    readonly embeds: ReadonlyArray<Embed>;
-    readonly files: ReadonlyArray<UploadFile>;
-  },
-  clearAttachments: boolean = false,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
-  Effect.gen(function* () {
-    const { env, fetcher } = yield* YaubEnv;
-
-    yield* DiscordClient.editOriginalResponse({
-      apiBase: env.DISCORD_API_BASE,
-      applicationId: env.DISCORD_APPLICATION_ID,
-      interactionToken: Redacted.value(interaction.token),
-      body: GistPayloads.webhookPatchV1Body(payload.embeds, clearAttachments),
-      files: payload.files,
+      body,
+      files: mergedFiles.length > 0 ? mergedFiles : undefined,
       fetcher,
     });
   });
@@ -244,46 +232,50 @@ const patchOriginalError = (
   interaction: NonPingInteraction,
   heading: string,
   message: string,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
-  patchOriginalV2(
-    interaction,
-    GistPayloads.ephemeralNoticeComponents(heading, message, GistConstants.ACCENT_ERROR),
-  );
+): Effect.Effect<
+  void,
+  UiValidationError | Schema.SchemaError | WebhookExpiredError | DiscordHttpError,
+  YaubEnv
+> =>
+  patchOriginalUi(interaction, GistPayloads.notice(heading, message, GistConstants.ACCENT_ERROR));
 
-const sendFollowupV2 = (
+const sendFollowupUi = (
   interaction: NonPingInteraction,
-  components: ReadonlyArray<MessageComponent>,
+  node: UiNode,
   files?: ReadonlyArray<UploadFile>,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
+): Effect.Effect<
+  void,
+  UiValidationError | Schema.SchemaError | WebhookExpiredError | DiscordHttpError,
+  YaubEnv
+> =>
   Effect.gen(function* () {
     const { env, fetcher } = yield* YaubEnv;
+    const compiled = yield* Ui.make(node);
+    const mergedFiles = [...(compiled.files ?? []), ...(files ?? [])];
+
+    const body: Types.Mutable<ExecuteWebhookBody> = {
+      flags: compiled.flags ?? DiscordConstants.FLAG_EPHEMERAL,
+      allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
+    };
+
+    if (compiled.content !== undefined) {
+      body.content = compiled.content;
+    }
+
+    if (compiled.embeds !== undefined) {
+      body.embeds = compiled.embeds;
+    }
+
+    if (compiled.components.length > 0) {
+      body.components = compiled.components;
+    }
 
     yield* DiscordClient.sendFollowupMessage({
       apiBase: env.DISCORD_API_BASE,
       applicationId: env.DISCORD_APPLICATION_ID,
       interactionToken: Redacted.value(interaction.token),
-      body: GistPayloads.followupV2Body(components),
-      files,
-      fetcher,
-    });
-  });
-
-const sendFollowupV1 = (
-  interaction: NonPingInteraction,
-  payload: {
-    readonly embeds: ReadonlyArray<Embed>;
-    readonly files: ReadonlyArray<UploadFile>;
-  },
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
-  Effect.gen(function* () {
-    const { env, fetcher } = yield* YaubEnv;
-
-    yield* DiscordClient.sendFollowupMessage({
-      apiBase: env.DISCORD_API_BASE,
-      applicationId: env.DISCORD_APPLICATION_ID,
-      interactionToken: Redacted.value(interaction.token),
-      body: GistPayloads.followupV1Body(payload.embeds),
-      files: payload.files,
+      body,
+      files: mergedFiles.length > 0 ? mergedFiles : undefined,
       fetcher,
     });
   });
@@ -292,11 +284,11 @@ const sendFollowupError = (
   interaction: NonPingInteraction,
   heading: string,
   message: string,
-): Effect.Effect<void, Schema.SchemaError | WebhookExpiredError | DiscordHttpError, YaubEnv> =>
-  sendFollowupV2(
-    interaction,
-    GistPayloads.ephemeralNoticeComponents(heading, message, GistConstants.ACCENT_ERROR),
-  );
+): Effect.Effect<
+  void,
+  UiValidationError | Schema.SchemaError | WebhookExpiredError | DiscordHttpError,
+  YaubEnv
+> => sendFollowupUi(interaction, GistPayloads.notice(heading, message, GistConstants.ACCENT_ERROR));
 
 const withPatchOriginalError = <E extends FormattableError, R>(
   interaction: NonPingInteraction,
@@ -333,11 +325,9 @@ export const HandlerContext = {
   loadDraftFromMessage,
   loadAnchorFromMessage,
   replyEphemeralError,
-  patchOriginalV2,
-  patchOriginalV1,
+  patchOriginalUi,
   patchOriginalError,
-  sendFollowupV2,
-  sendFollowupV1,
+  sendFollowupUi,
   sendFollowupError,
   withPatchOriginalError,
   withFollowupError,

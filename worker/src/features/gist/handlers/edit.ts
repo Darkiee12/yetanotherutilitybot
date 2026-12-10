@@ -1,4 +1,5 @@
 import { InitialResponder } from "conducord";
+import { Ui } from "conducord/ui";
 import { Effect, Option, Predicate, Redacted } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
@@ -42,17 +43,21 @@ const handleUpdateButton = (interaction: MessageComponentInteraction) =>
       yield* HandlerContext.withFollowupError(
         interaction,
         Effect.gen(function* () {
+          const { body } = yield* Ui.toEditWebhookMessageBody(
+            GistPayloads.publicCard(readOnlyCard),
+          );
+
           yield* DiscordClient.editOriginalResponse({
             apiBase: env.DISCORD_API_BASE,
             applicationId: env.DISCORD_APPLICATION_ID,
             interactionToken: Redacted.value(interaction.token),
-            body: GistPayloads.publicCardInPlacePatchBody(readOnlyCard),
+            body,
             fetcher,
           });
 
-          yield* HandlerContext.sendFollowupV2(
+          yield* HandlerContext.sendFollowupUi(
             interaction,
-            GistPayloads.ephemeralNoticeComponents(
+            GistPayloads.notice(
               "Edit Deadline Passed",
               "The edit deadline for this gist has passed. This gist is now read-only; the creator or a moderator can extend or remove the deadline in Setting.",
               GistConstants.ACCENT_WARNING,
@@ -72,9 +77,7 @@ const handleUpdateButton = (interaction: MessageComponentInteraction) =>
       nowUnixSec,
     });
 
-    const responder = yield* InitialResponder;
-
-    yield* responder.modal(
+    yield* InitialResponder.modalUi(
       GistPayloads.updateModal({
         originMsgId: String(message.id),
         baseHash: head.headHash,
@@ -145,9 +148,9 @@ const handleUpdateModalSubmit = (
             const draftGzip = yield* Gzip.compress(prepared.draftBytes);
             const draftFile = DiscordClient.makeUploadFile(GistConstants.DRAFT_FILENAME, draftGzip);
 
-            yield* HandlerContext.patchOriginalV2(
+            yield* HandlerContext.patchOriginalUi(
               interaction,
-              GistPayloads.draftPreviewComponents(originMsgId, prepared.data),
+              GistPayloads.draftPreview(originMsgId, prepared.data),
               [draftFile],
               true,
             );
@@ -205,9 +208,9 @@ const handleUpdateModalSubmit = (
             const draftGzip = yield* Gzip.compress(prepared.draftBytes);
             const draftFile = DiscordClient.makeUploadFile(GistConstants.DRAFT_FILENAME, draftGzip);
 
-            yield* HandlerContext.sendFollowupV2(
+            yield* HandlerContext.sendFollowupUi(
               interaction,
-              GistPayloads.draftPreviewComponents(originMsgId, prepared.data),
+              GistPayloads.draftPreview(originMsgId, prepared.data),
               [draftFile],
             );
           }),
@@ -224,7 +227,6 @@ const handleEditAgainButton = (
 ) =>
   Effect.gen(function* () {
     const { fetcher } = yield* YaubEnv;
-    const responder = yield* InitialResponder;
     const message = yield* HandlerContext.extractMessage(interaction);
     const { raw } = yield* HandlerContext.loadDraftFromMessage(message, fetcher);
     const draft = yield* GistCore.readDraftForModal(raw);
@@ -238,7 +240,7 @@ const handleEditAgainButton = (
       return;
     }
 
-    yield* responder.modal(
+    yield* InitialResponder.modalUi(
       GistPayloads.updateModal({
         originMsgId,
         baseHash,
@@ -337,9 +339,9 @@ const handleEditAgainModalSubmit = (
       const draftGzip = yield* Gzip.compress(prepared.draftBytes);
       const draftFile = DiscordClient.makeUploadFile(GistConstants.DRAFT_FILENAME, draftGzip);
 
-      yield* HandlerContext.patchOriginalV2(
+      yield* HandlerContext.patchOriginalUi(
         interaction,
-        GistPayloads.draftPreviewComponents(originMsgId, prepared.data),
+        GistPayloads.draftPreview(originMsgId, prepared.data),
         [draftFile],
         true,
       );
@@ -404,14 +406,11 @@ const handleDiffButton = (interaction: MessageComponentInteraction, originMsgId:
       const diff = yield* GistCore.inspectDiff(historyRaw, draftRaw);
 
       if (diff.inlineOk) {
-        yield* HandlerContext.patchOriginalV2(
-          interaction,
-          GistPayloads.diffResponseComponents(diff),
-        );
+        yield* HandlerContext.patchOriginalUi(interaction, GistPayloads.diff(diff));
       } else {
-        yield* HandlerContext.patchOriginalV1(
+        yield* HandlerContext.patchOriginalUi(
           interaction,
-          GistPayloads.overflowV1({
+          GistPayloads.overflow({
             title: `Diff — ${diff.title}`,
             summary: `Base \`${diff.baseHash}\` (+${diff.added} / -${diff.removed}). Diff exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full unified diff is attached.`,
             filename: `${diff.title.replace(/[^a-zA-Z0-9._-]+/gu, "_") || "gist"}.diff`,

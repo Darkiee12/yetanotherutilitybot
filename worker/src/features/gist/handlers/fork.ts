@@ -39,7 +39,6 @@ const handleForkCommand = (
   depthOption: Option.Option<string>,
 ) =>
   Effect.gen(function* () {
-    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
@@ -83,11 +82,7 @@ const handleForkCommand = (
     const compressed = yield* Gzip.compress(forked.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    yield* responder.reply({
-      components: [GistPayloads.publicCard(forked.card)],
-      componentsV2: true,
-      files: [upload],
-    });
+    yield* InitialResponder.replyUi(GistPayloads.publicCard(forked.card, { files: [upload] }));
   }).pipe(
     Effect.catch((err) =>
       HandlerContext.replyEphemeralError(
@@ -100,7 +95,6 @@ const handleForkCommand = (
 const handleCardFork = (interaction: MessageComponentInteraction, depth: ForkDepth) =>
   Effect.gen(function* () {
     const { fetcher } = yield* YaubEnv;
-    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
@@ -117,11 +111,7 @@ const handleCardFork = (interaction: MessageComponentInteraction, depth: ForkDep
     const compressed = yield* Gzip.compress(forked.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    yield* responder.reply({
-      components: [GistPayloads.publicCard(forked.card)],
-      componentsV2: true,
-      files: [upload],
-    });
+    yield* InitialResponder.replyUi(GistPayloads.publicCard(forked.card, { files: [upload] }));
   }).pipe(
     Effect.catch((err) =>
       HandlerContext.replyEphemeralError(
@@ -134,7 +124,6 @@ const handleCardFork = (interaction: MessageComponentInteraction, depth: ForkDep
 const handleRepostButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
     const { fetcher } = yield* YaubEnv;
-    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
@@ -154,11 +143,7 @@ const handleRepostButton = (interaction: MessageComponentInteraction) =>
     const compressed = yield* Gzip.compress(raw);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    yield* responder.reply({
-      components: [GistPayloads.publicCard(card)],
-      componentsV2: true,
-      files: [upload],
-    });
+    yield* InitialResponder.replyUi(GistPayloads.publicCard(card, { files: [upload] }));
   }).pipe(
     Effect.catch((err) => {
       const msg = Predicate.hasProperty(err, "reason")
@@ -179,9 +164,9 @@ const handleRevealButton = (interaction: MessageComponentInteraction) =>
       const head = yield* GistCore.readHeadForModal(raw);
 
       if (head.content.length <= GistConstants.INLINE_EPHEMERAL_CAP) {
-        yield* HandlerContext.patchOriginalV2(
+        yield* HandlerContext.patchOriginalUi(
           interaction,
-          GistPayloads.codeNoticeComponents(
+          GistPayloads.codeNotice(
             `${head.title} (\`${head.ext}\`) — v${head.version} (\`${head.headHash}\`)`,
             head.ext,
             head.content,
@@ -189,9 +174,9 @@ const handleRevealButton = (interaction: MessageComponentInteraction) =>
           ),
         );
       } else {
-        yield* HandlerContext.patchOriginalV1(
+        yield* HandlerContext.patchOriginalUi(
           interaction,
-          GistPayloads.overflowV1({
+          GistPayloads.overflow({
             title: `${head.title} (v${head.version} · ${head.headHash})`,
             summary: `Content exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full content attached.`,
             filename: `${head.title}.${head.ext}`,

@@ -47,18 +47,18 @@ const handleToolSelect = (
               const view = yield* GistCore.inspectAdvanceView(raw);
 
               if (view.inlineOk) {
-                yield* HandlerContext.patchOriginalV2(
+                yield* HandlerContext.patchOriginalUi(
                   interaction,
-                  GistPayloads.codeNoticeComponents(
+                  GistPayloads.codeNotice(
                     `Advance View — ${view.title} (v${view.version})`,
                     "txt",
                     view.formattedText,
                   ),
                 );
               } else {
-                yield* HandlerContext.patchOriginalV1(
+                yield* HandlerContext.patchOriginalUi(
                   interaction,
-                  GistPayloads.overflowV1({
+                  GistPayloads.overflow({
                     title: `Advance View — ${view.title} (v${view.version})`,
                     summary: `Formatted output exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full view attached.`,
                     filename: `advance-v${view.version}.txt`,
@@ -73,18 +73,18 @@ const handleToolSelect = (
               const view = yield* GistCore.inspectBlame(raw);
 
               if (view.inlineOk) {
-                yield* HandlerContext.patchOriginalV2(
+                yield* HandlerContext.patchOriginalUi(
                   interaction,
-                  GistPayloads.codeNoticeComponents(
+                  GistPayloads.codeNotice(
                     `Blame — ${view.title} (v${view.version})`,
                     "txt",
                     view.formattedText,
                   ),
                 );
               } else {
-                yield* HandlerContext.patchOriginalV1(
+                yield* HandlerContext.patchOriginalUi(
                   interaction,
-                  GistPayloads.overflowV1({
+                  GistPayloads.overflow({
                     title: `Blame — ${view.title} (v${view.version})`,
                     summary: `Blame output exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full blame attached.`,
                     filename: `blame-v${view.version}.txt`,
@@ -98,16 +98,13 @@ const handleToolSelect = (
             Effect.gen(function* () {
               const meta = yield* GistCore.inspectMetadata(raw, gzipBytes);
 
-              yield* HandlerContext.patchOriginalV2(
-                interaction,
-                GistPayloads.metadataResponseComponents(meta),
-              );
+              yield* HandlerContext.patchOriginalUi(interaction, GistPayloads.metadata(meta));
             }),
           ),
           Match.when("raw", () =>
             Effect.gen(function* () {
               const view = yield* GistCore.inspectAdvanceView(raw);
-              yield* HandlerContext.patchOriginalV1(interaction, GistPayloads.rawSourceV1(view));
+              yield* HandlerContext.patchOriginalUi(interaction, GistPayloads.rawSource(view));
             }),
           ),
           Match.exhaustive,

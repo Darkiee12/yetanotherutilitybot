@@ -8,7 +8,7 @@
     "dev": "conducord dev --target worker",
     "deploy": "bun --env-file=.dev.vars run register && wrangler deploy",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint --type-aware -c oxlint.config.ts src tests",
+    "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.ts src tests",
     "test": "bun test tests/",
     "register": "bun run scripts/register-commands.ts",
     "deploy:dry": "wrangler deploy --dry-run",

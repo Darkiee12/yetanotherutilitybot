@@ -28,9 +28,9 @@ const handleLogOpenButton = (interaction: MessageComponentInteraction, page: num
             const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
             const log = yield* GistCore.inspectLog(raw, page, GistConstants.LOG_PAGE_SIZE);
 
-            yield* HandlerContext.patchOriginalV2(
+            yield* HandlerContext.patchOriginalUi(
               interaction,
-              GistPayloads.logPageComponents(String(message.id), log, false),
+              GistPayloads.logPage(String(message.id), log, false),
             );
           }),
           "Log Load Failed",
@@ -57,9 +57,9 @@ const handleLogOpenButton = (interaction: MessageComponentInteraction, page: num
               encryptedAnchor,
             );
 
-            yield* HandlerContext.sendFollowupV2(
+            yield* HandlerContext.sendFollowupUi(
               interaction,
-              GistPayloads.logPageComponents(originMsgId, log, true),
+              GistPayloads.logPage(originMsgId, log, true),
               [anchorFile],
             );
           }),
@@ -118,14 +118,14 @@ const handleLogPageButton = (
 
       yield* Option.match(anchorFileOpt, {
         onNone: () =>
-          HandlerContext.patchOriginalV2(
+          HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.logPageComponents(originMsgId, log, false),
+            GistPayloads.logPage(originMsgId, log, false),
           ),
         onSome: (anchorFile) =>
-          HandlerContext.patchOriginalV2(
+          HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.logPageComponents(originMsgId, log, true),
+            GistPayloads.logPage(originMsgId, log, true),
             [anchorFile],
             true,
           ),
@@ -226,14 +226,14 @@ const handleLogSelect = (interaction: MessageComponentInteraction) =>
 
       yield* Option.match(anchorFileOpt, {
         onNone: () =>
-          HandlerContext.patchOriginalV2(
+          HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.commitInspectorComponents(originMsgId, inspected.data, false),
+            GistPayloads.commitInspector(originMsgId, inspected.data, false),
           ),
         onSome: (anchorFile) =>
-          HandlerContext.patchOriginalV2(
+          HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.commitInspectorComponents(originMsgId, inspected.data, true),
+            GistPayloads.commitInspector(originMsgId, inspected.data, true),
             [anchorFile],
             true,
           ),
@@ -252,7 +252,6 @@ const handleLogActionButton = (
     if (op === "frk") {
       return Effect.gen(function* () {
         const { env, fetcher } = yield* YaubEnv;
-        const responder = yield* InitialResponder;
         const transport = GistTransport.resolve(interaction, env.DISCORD_APPLICATION_ID);
         const surface = yield* GistSurface.resolve(interaction);
         yield* GistSurface.assertCanCreatePublic(surface);
@@ -293,11 +292,7 @@ const handleLogActionButton = (
         const compressed = yield* Gzip.compress(forked.historyBytes);
         const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-        yield* responder.reply({
-          components: [GistPayloads.publicCard(forked.card)],
-          componentsV2: true,
-          files: [upload],
-        });
+        yield* InitialResponder.replyUi(GistPayloads.publicCard(forked.card, { files: [upload] }));
       }).pipe(
         Effect.catch((err) =>
           HandlerContext.replyEphemeralError(
@@ -387,13 +382,9 @@ const handleLogActionButton = (
           const draftGzip = yield* Gzip.compress(draftInfo.value.draftBytes);
           const draftFile = DiscordClient.makeUploadFile(GistConstants.DRAFT_FILENAME, draftGzip);
 
-          yield* HandlerContext.patchOriginalV2(
+          yield* HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.revertPreviewComponents(
-              originMsgId,
-              prepared.data,
-              draftInfo.value.draftHash,
-            ),
+            GistPayloads.revertPreview(originMsgId, prepared.data, draftInfo.value.draftHash),
             [draftFile],
             true,
           );
@@ -424,20 +415,20 @@ const handleLogActionButton = (
         if (inspected.data.inlineOk) {
           const components =
             op === "snap" && inspected.data.ext === "md"
-              ? GistPayloads.ephemeralNoticeComponents(heading, inspected.data.formattedText)
-              : GistPayloads.codeNoticeComponents(
+              ? GistPayloads.notice(heading, inspected.data.formattedText)
+              : GistPayloads.codeNotice(
                   heading,
                   op === "snap" ? inspected.data.ext : "diff",
                   inspected.data.formattedText,
                 );
 
-          yield* HandlerContext.patchOriginalV2(interaction, components);
+          yield* HandlerContext.patchOriginalUi(interaction, components);
         } else {
           const ext = op === "snap" ? inspected.data.ext : "diff";
 
-          yield* HandlerContext.patchOriginalV1(
+          yield* HandlerContext.patchOriginalUi(
             interaction,
-            GistPayloads.overflowV1({
+            GistPayloads.overflow({
               title: `${heading} — ${inspected.data.title}`,
               summary: `Output exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full file attached.`,
               filename: `v${version}.${ext}`,

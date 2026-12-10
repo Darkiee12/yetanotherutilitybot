@@ -61,18 +61,12 @@ const loadInitStateFromMessage = (message: Message, fetcher?: typeof fetch) =>
 
 const handleNewCommand = (interaction: ApplicationCommandInteraction) =>
   Effect.gen(function* () {
-    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
     const upload = yield* encodeInitUpload(INITIAL_DRAFT_STATE);
 
-    yield* responder.reply({
-      components: GistPayloads.initCardComponents(INITIAL_DRAFT_STATE),
-      componentsV2: true,
-      ephemeral: true,
-      files: [upload],
-    });
+    yield* InitialResponder.replyUi(GistPayloads.initCard(INITIAL_DRAFT_STATE, [upload]));
   }).pipe(
     Effect.catch((err) =>
       HandlerContext.replyEphemeralError(
@@ -85,11 +79,10 @@ const handleNewCommand = (interaction: ApplicationCommandInteraction) =>
 const handleInitEditButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
     const { fetcher } = yield* YaubEnv;
-    const responder = yield* InitialResponder;
     const message = yield* HandlerContext.extractMessage(interaction);
     const state = yield* loadInitStateFromMessage(message, fetcher);
 
-    yield* responder.modal(GistPayloads.initEditModal(state));
+    yield* InitialResponder.modalUi(GistPayloads.initEditModal(state));
   }).pipe(
     Effect.catch((err) =>
       HandlerContext.replyEphemeralError(
@@ -124,9 +117,9 @@ const handleInitEditModalSubmit = (interaction: ModalSubmitInteraction) =>
 
       const upload = yield* encodeInitUpload(nextState);
 
-      yield* HandlerContext.patchOriginalV2(
+      yield* HandlerContext.patchOriginalUi(
         interaction,
-        GistPayloads.initCardComponents(nextState),
+        GistPayloads.initCard(nextState),
         [upload],
         true,
       );
@@ -137,12 +130,11 @@ const handleInitEditModalSubmit = (interaction: ModalSubmitInteraction) =>
 const handleInitSettingButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
     const { fetcher } = yield* YaubEnv;
-    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     const message = yield* HandlerContext.extractMessage(interaction);
     const state = yield* loadInitStateFromMessage(message, fetcher);
 
-    yield* responder.modal(GistPayloads.initSettingsModal(state, surface));
+    yield* InitialResponder.modalUi(GistPayloads.initSettingsModal(state, surface));
   }).pipe(
     Effect.catch((err) =>
       HandlerContext.replyEphemeralError(
@@ -226,9 +218,9 @@ const handleInitSettingModalSubmit = (interaction: ModalSubmitInteraction) =>
 
       const upload = yield* encodeInitUpload(nextState);
 
-      yield* HandlerContext.patchOriginalV2(
+      yield* HandlerContext.patchOriginalUi(
         interaction,
-        GistPayloads.initCardComponents(nextState),
+        GistPayloads.initCard(nextState),
         [upload],
         true,
       );
@@ -283,9 +275,9 @@ const handleInitDiffButton = (interaction: MessageComponentInteraction) =>
       const { diffText, added } = buildInitialDiffText(state.title, extLabel, state.content);
 
       if (diffText.length <= GistConstants.INLINE_EPHEMERAL_CAP) {
-        yield* HandlerContext.patchOriginalV2(
+        yield* HandlerContext.patchOriginalUi(
           interaction,
-          GistPayloads.codeNoticeComponents(
+          GistPayloads.codeNotice(
             `Initial Diff — ${state.title}.${extLabel} (\`+${added} -0\`)`,
             "diff",
             diffText,
@@ -293,9 +285,9 @@ const handleInitDiffButton = (interaction: MessageComponentInteraction) =>
           ),
         );
       } else {
-        yield* HandlerContext.patchOriginalV1(
+        yield* HandlerContext.patchOriginalUi(
           interaction,
-          GistPayloads.overflowV1({
+          GistPayloads.overflow({
             title: `Initial Diff — ${state.title}.${extLabel} (+${added} -0)`,
             summary: `Diff exceeds ${GistConstants.INLINE_EPHEMERAL_CAP} characters; full diff attached.`,
             filename: `${state.title}.diff`,
@@ -310,7 +302,6 @@ const handleInitDiffButton = (interaction: MessageComponentInteraction) =>
 const handleInitCommitButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
     const { fetcher } = yield* YaubEnv;
-    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
@@ -351,11 +342,7 @@ const handleInitCommitButton = (interaction: MessageComponentInteraction) =>
     const compressed = yield* Gzip.compress(created.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    yield* responder.reply({
-      components: [GistPayloads.publicCard(created.card)],
-      componentsV2: true,
-      files: [upload],
-    });
+    yield* InitialResponder.replyUi(GistPayloads.publicCard(created.card, { files: [upload] }));
   }).pipe(
     Effect.catch((err) =>
       HandlerContext.replyEphemeralError(
@@ -367,7 +354,6 @@ const handleInitCommitButton = (interaction: MessageComponentInteraction) =>
 
 const handleNewModalSubmit = (interaction: ModalSubmitInteraction) =>
   Effect.gen(function* () {
-    const responder = yield* InitialResponder;
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
@@ -425,11 +411,7 @@ const handleNewModalSubmit = (interaction: ModalSubmitInteraction) =>
     const compressed = yield* Gzip.compress(created.historyBytes);
     const upload = DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressed);
 
-    yield* responder.reply({
-      components: [GistPayloads.publicCard(created.card)],
-      componentsV2: true,
-      files: [upload],
-    });
+    yield* InitialResponder.replyUi(GistPayloads.publicCard(created.card, { files: [upload] }));
   }).pipe(
     Effect.catch((err) =>
       HandlerContext.replyEphemeralError(

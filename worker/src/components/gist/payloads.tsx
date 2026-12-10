@@ -1,14 +1,6 @@
-import { Ui } from "conducord/ui";
+import { Message } from "conducord/ui";
 import type { UiNode } from "conducord/ui";
-import { Effect } from "effect";
-import type { Embed, MessageComponent } from "effecord/model/message";
-import type {
-  EditMessageBody,
-  EditWebhookMessageBody,
-  ExecuteWebhookBody,
-  InteractionModalCallbackData,
-  UploadFile,
-} from "effecord/rest";
+import type { UploadFile } from "effecord/rest";
 import { DiscordConstants } from "@/shared/constants";
 import { DiscordClient } from "@/shared/discord";
 import { GistConstants } from "@/features/gist/constants";
@@ -55,138 +47,130 @@ import type { GistUpdateModalProps } from "./GistModals";
 
 const utf8Encoder = new TextEncoder();
 
-const compileComponents = (node: UiNode): ReadonlyArray<MessageComponent> =>
-  Effect.runSync(Ui.make(node)).components;
+export interface PublicCardOptions {
+  readonly files?: ReadonlyArray<UploadFile>;
+  readonly clearAttachments?: boolean;
+}
 
-const compileComponent = (node: UiNode): MessageComponent => Effect.runSync(Ui.makeComponent(node));
+const publicCard = (card: CardRender, options?: PublicCardOptions): UiNode => (
+  <Message
+    allowedMentions={DiscordConstants.ALLOWED_MENTIONS_NONE}
+    {...(options?.clearAttachments === true ? { attachments: [] } : {})}
+    {...(options?.files !== undefined ? { files: options.files } : {})}
+  >
+    <GistPublicCard card={card} />
+  </Message>
+);
 
-const compileModal = (node: UiNode): InteractionModalCallbackData =>
-  Effect.runSync(Ui.makeModal(node));
+const initCard = (state: InitDraftState, files?: ReadonlyArray<UploadFile>): UiNode => (
+  <Message ephemeral {...(files !== undefined ? { files } : {})}>
+    <GistInitCard state={state} />
+  </Message>
+);
 
-const compileEmbed = (node: UiNode): Embed => Effect.runSync(Ui.makeEmbed(node));
+const initEditModal = (state: InitDraftState): UiNode => <GistInitEditModal state={state} />;
 
-const publicCard = (card: CardRender): MessageComponent =>
-  compileComponent(<GistPublicCard card={card} />);
+const initSettingsModal = (state: InitDraftState, surface: GistSurface): UiNode => (
+  <GistInitSettingsModal state={state} surface={surface} />
+);
 
-const publicCardPatchBody = (card: CardRender): EditMessageBody => ({
-  components: [publicCard(card)],
-  flags: DiscordConstants.FLAG_COMPONENTS_V2,
-  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-  attachments: [],
-});
+const newModal = (surface: GistSurface): UiNode => <GistNewModal surface={surface} />;
 
-const publicCardWebhookPatchBody = (card: CardRender): EditWebhookMessageBody => ({
-  components: [publicCard(card)],
-  flags: DiscordConstants.FLAG_COMPONENTS_V2,
-  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-  attachments: [],
-});
+const updateModal = (params: GistUpdateModalProps): UiNode => <GistUpdateModal {...params} />;
 
-const publicCardInPlacePatchBody = (card: CardRender): EditWebhookMessageBody => ({
-  components: [publicCard(card)],
-  flags: DiscordConstants.FLAG_COMPONENTS_V2,
-  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-});
+const settingsModal = (originMsgId: string, head: HeadModal, surface: GistSurface): UiNode => (
+  <GistSettingsModal originMsgId={originMsgId} head={head} surface={surface} />
+);
 
-const initCardComponents = (state: InitDraftState): ReadonlyArray<MessageComponent> =>
-  compileComponents(<GistInitCard state={state} />);
+const draftPreview = (originMsgId: string, draft: PrepareDraftResult): UiNode => (
+  <Message ephemeral>
+    <GistDraftPreview originMsgId={originMsgId} draft={draft} />
+  </Message>
+);
 
-const initEditModal = (state: InitDraftState): InteractionModalCallbackData =>
-  compileModal(<GistInitEditModal state={state} />);
+const revertPreview = (originMsgId: string, commit: CommitInspect, draftHash: string): UiNode => (
+  <Message ephemeral>
+    <GistRevertPreview originMsgId={originMsgId} commit={commit} draftHash={draftHash} />
+  </Message>
+);
 
-const initSettingsModal = (
-  state: InitDraftState,
-  surface: GistSurface,
-): InteractionModalCallbackData =>
-  compileModal(<GistInitSettingsModal state={state} surface={surface} />);
+const logPage = (originMsgId: string, log: LogPage, includeAnchorFile: boolean = false): UiNode => (
+  <Message ephemeral>
+    <GistLogPage originMsgId={originMsgId} log={log} includeAnchorFile={includeAnchorFile} />
+  </Message>
+);
 
-const newModal = (surface: GistSurface): InteractionModalCallbackData =>
-  compileModal(<GistNewModal surface={surface} />);
-
-const updateModal = (params: GistUpdateModalProps): InteractionModalCallbackData =>
-  compileModal(<GistUpdateModal {...params} />);
-
-const settingsModal = (
-  originMsgId: string,
-  head: HeadModal,
-  surface: GistSurface,
-): InteractionModalCallbackData =>
-  compileModal(<GistSettingsModal originMsgId={originMsgId} head={head} surface={surface} />);
-
-const draftPreviewComponents = (
-  originMsgId: string,
-  draft: PrepareDraftResult,
-): ReadonlyArray<MessageComponent> =>
-  compileComponents(<GistDraftPreview originMsgId={originMsgId} draft={draft} />);
-
-const revertPreviewComponents = (
-  originMsgId: string,
-  commit: CommitInspect,
-  draftHash: string,
-): ReadonlyArray<MessageComponent> =>
-  compileComponents(
-    <GistRevertPreview originMsgId={originMsgId} commit={commit} draftHash={draftHash} />,
-  );
-
-const logPageComponents = (
-  originMsgId: string,
-  log: LogPage,
-  includeAnchorFile: boolean = false,
-): ReadonlyArray<MessageComponent> =>
-  compileComponents(
-    <GistLogPage originMsgId={originMsgId} log={log} includeAnchorFile={includeAnchorFile} />,
-  );
-
-const commitInspectorComponents = (
+const commitInspector = (
   originMsgId: string,
   commit: CommitInspect,
   includeAnchorFile: boolean = false,
-): ReadonlyArray<MessageComponent> =>
-  compileComponents(
+): UiNode => (
+  <Message ephemeral>
     <GistCommitInspector
       originMsgId={originMsgId}
       commit={commit}
       includeAnchorFile={includeAnchorFile}
-    />,
-  );
+    />
+  </Message>
+);
 
-const ephemeralNoticeComponents = (
+const notice = (
   heading: string,
   body: string,
   accentColor: number = GistConstants.ACCENT_INFO,
-): ReadonlyArray<MessageComponent> =>
-  compileComponents(<GistNotice heading={heading} body={body} accentColor={accentColor} />);
+): UiNode => (
+  <Message ephemeral>
+    <GistNotice heading={heading} body={body} accentColor={accentColor} />
+  </Message>
+);
 
-const codeNoticeComponents = (
+const codeNotice = (
   heading: string,
   lang: string,
   code: string,
   accentColor: number = GistConstants.ACCENT_INFO,
-): ReadonlyArray<MessageComponent> =>
-  compileComponents(
-    <GistCodeNotice heading={heading} lang={lang} code={code} accentColor={accentColor} />,
-  );
+): UiNode => (
+  <Message ephemeral>
+    <GistCodeNotice heading={heading} lang={lang} code={code} accentColor={accentColor} />
+  </Message>
+);
 
-const helpComponents = (): ReadonlyArray<MessageComponent> => compileComponents(<GistHelpCard />);
+const help = (): UiNode => (
+  <Message ephemeral>
+    <GistHelpCard />
+  </Message>
+);
 
-export interface EmbedWithFilesPayload {
-  readonly embeds: ReadonlyArray<Embed>;
-  readonly files: ReadonlyArray<UploadFile>;
-}
+const diff = (diffData: DiffInspect): UiNode => (
+  <Message ephemeral>
+    <GistDiffView diff={diffData} />
+  </Message>
+);
 
-const rawSourceV1 = (view: FormattedView): EmbedWithFilesPayload => {
+const metadata = (meta: MetadataInspect): UiNode => (
+  <Message ephemeral>
+    <GistMetadataView meta={meta} />
+  </Message>
+);
+
+const rawSource = (view: FormattedView): UiNode => {
   const safeBase = view.title.replace(/[^a-zA-Z0-9._-]+/gu, "_").slice(0, 64) || "gist";
   const filename = `${safeBase}.${view.ext}`;
 
-  return {
-    embeds: [compileEmbed(<GistRawSourceEmbed view={view} filename={filename} />)],
-    files: [
-      DiscordClient.makeUploadFile(filename, utf8Encoder.encode(view.rawContent), "text/plain"),
-    ],
-  };
+  const file = DiscordClient.makeUploadFile(
+    filename,
+    utf8Encoder.encode(view.rawContent),
+    "text/plain",
+  );
+
+  return (
+    <Message ephemeral files={[file]}>
+      <GistRawSourceEmbed view={view} filename={filename} />
+    </Message>
+  );
 };
 
-interface OverflowV1Params {
+interface OverflowParams {
   readonly title: string;
   readonly summary: string;
   readonly filename: string;
@@ -194,127 +178,77 @@ interface OverflowV1Params {
   readonly accentColor?: number;
 }
 
-const overflowV1 = (params: OverflowV1Params): EmbedWithFilesPayload => ({
-  embeds: [
-    compileEmbed(
+const overflow = (params: OverflowParams): UiNode => {
+  const file = DiscordClient.makeUploadFile(
+    params.filename,
+    utf8Encoder.encode(params.text),
+    "text/plain",
+  );
+
+  return (
+    <Message ephemeral files={[file]}>
       <GistOverflowEmbed
         title={params.title}
         summary={params.summary}
         accentColor={params.accentColor}
-      />,
-    ),
-  ],
-  files: [
-    DiscordClient.makeUploadFile(params.filename, utf8Encoder.encode(params.text), "text/plain"),
-  ],
-});
+      />
+    </Message>
+  );
+};
 
-const staleConflictV1 = (conflict: StaleConflict): EmbedWithFilesPayload => ({
-  embeds: [compileEmbed(<GistStaleConflictEmbed conflict={conflict} />)],
-  files: [
-    DiscordClient.makeUploadFile(
-      `unsaved-draft.${conflict.ext}`,
-      utf8Encoder.encode(conflict.unsavedContent),
-      "text/plain",
-    ),
-  ],
-});
+const staleConflict = (conflict: StaleConflict): UiNode => {
+  const file = DiscordClient.makeUploadFile(
+    `unsaved-draft.${conflict.ext}`,
+    utf8Encoder.encode(conflict.unsavedContent),
+    "text/plain",
+  );
 
-interface AnchorExpiredV1Params {
+  return (
+    <Message ephemeral files={[file]}>
+      <GistStaleConflictEmbed conflict={conflict} />
+    </Message>
+  );
+};
+
+interface AnchorExpiredParams {
   readonly unsavedContent: string;
   readonly unsavedMessage: string;
   readonly inlineOk: boolean;
 }
 
-const anchorExpiredV1 = (params: AnchorExpiredV1Params): EmbedWithFilesPayload => ({
-  embeds: [compileEmbed(<GistAnchorExpiredEmbed {...params} />)],
-  files: [
-    DiscordClient.makeUploadFile(
-      "unsaved-draft.txt",
-      utf8Encoder.encode(params.unsavedContent),
-      "text/plain",
-    ),
-  ],
-});
+const anchorExpired = (params: AnchorExpiredParams): UiNode => {
+  const file = DiscordClient.makeUploadFile(
+    "unsaved-draft.txt",
+    utf8Encoder.encode(params.unsavedContent),
+    "text/plain",
+  );
 
-const diffResponseComponents = (diff: DiffInspect): ReadonlyArray<MessageComponent> =>
-  compileComponents(<GistDiffView diff={diff} />);
-
-const metadataResponseComponents = (meta: MetadataInspect): ReadonlyArray<MessageComponent> =>
-  compileComponents(<GistMetadataView meta={meta} />);
-
-const webhookPatchV2Body = (
-  components: ReadonlyArray<MessageComponent>,
-  clearAttachments: boolean = false,
-): EditWebhookMessageBody =>
-  clearAttachments
-    ? {
-        components,
-        flags: DiscordConstants.FLAG_EPHEMERAL_V2,
-        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-        attachments: [],
-      }
-    : {
-        components,
-        flags: DiscordConstants.FLAG_EPHEMERAL_V2,
-        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-      };
-
-const webhookPatchV1Body = (
-  embeds: ReadonlyArray<Embed>,
-  clearAttachments: boolean = false,
-): EditWebhookMessageBody =>
-  clearAttachments
-    ? {
-        embeds,
-        flags: DiscordConstants.FLAG_EPHEMERAL,
-        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-        attachments: [],
-      }
-    : {
-        embeds,
-        flags: DiscordConstants.FLAG_EPHEMERAL,
-        allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-      };
-
-const followupV2Body = (components: ReadonlyArray<MessageComponent>): ExecuteWebhookBody => ({
-  components,
-  flags: DiscordConstants.FLAG_EPHEMERAL_V2,
-  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-});
-
-const followupV1Body = (embeds: ReadonlyArray<Embed>): ExecuteWebhookBody => ({
-  embeds,
-  flags: DiscordConstants.FLAG_EPHEMERAL,
-  allowedMentions: DiscordConstants.ALLOWED_MENTIONS_NONE,
-});
+  return (
+    <Message ephemeral files={[file]}>
+      <GistAnchorExpiredEmbed {...params} />
+    </Message>
+  );
+};
 
 export const GistPayloads = {
   publicCard,
-  publicCardPatchBody,
-  publicCardWebhookPatchBody,
-  publicCardInPlacePatchBody,
-  initCardComponents,
+  initCard,
   initEditModal,
   initSettingsModal,
   newModal,
   updateModal,
   settingsModal,
-  draftPreviewComponents,
-  revertPreviewComponents,
-  logPageComponents,
-  commitInspectorComponents,
-  ephemeralNoticeComponents,
-  codeNoticeComponents,
-  helpComponents,
-  rawSourceV1,
-  overflowV1,
-  staleConflictV1,
-  anchorExpiredV1,
-  diffResponseComponents,
-  metadataResponseComponents,
-  webhookPatchV2Body,
-  webhookPatchV1Body,
-  followupV2Body,
-  followupV1Body,
+  draftPreview,
+  revertPreview,
+  logPage,
+  commitInspector,
+  notice,
+  codeNotice,
+  help,
+  diff,
+  metadata,
+  rawSource,
+  overflow,
+  staleConflict,
+  anchorExpired,
 } as const;

@@ -1,3 +1,4 @@
+import { Ui } from "conducord/ui";
 import { Data, Effect, Match, Option, Schema } from "effect";
 import type { Message } from "effecord/model/message";
 import type { WorkerEnv } from "@/env";
@@ -208,26 +209,36 @@ const patchLiveMessage = (
 ) => {
   const files = [DiscordClient.makeUploadFile(GistConstants.HISTORY_FILENAME, compressedHistory)];
 
+  const node = GistPayloads.publicCard(card, { clearAttachments: true });
+
   return ResolvedLockTarget.$match(target, {
     BotChannel: ({ channelId }) =>
-      DiscordClient.patchMessageMultipart({
-        apiBase: env.DISCORD_API_BASE,
-        botToken: env.DISCORD_BOT_TOKEN,
-        channelId,
-        messageId: originMsgId,
-        body: GistPayloads.publicCardPatchBody(card),
-        files,
-        fetcher,
-      }),
+      Ui.toEditMessageBody(node).pipe(
+        Effect.flatMap(({ body }) =>
+          DiscordClient.patchMessageMultipart({
+            apiBase: env.DISCORD_API_BASE,
+            botToken: env.DISCORD_BOT_TOKEN,
+            channelId,
+            messageId: originMsgId,
+            body,
+            files,
+            fetcher,
+          }),
+        ),
+      ),
     WebhookAnchor: ({ applicationId, interactionToken }) =>
-      DiscordClient.patchOriginalMessage({
-        apiBase: env.DISCORD_API_BASE,
-        applicationId,
-        interactionToken,
-        body: GistPayloads.publicCardWebhookPatchBody(card),
-        files,
-        fetcher,
-      }),
+      Ui.toEditWebhookMessageBody(node).pipe(
+        Effect.flatMap(({ body }) =>
+          DiscordClient.patchOriginalMessage({
+            apiBase: env.DISCORD_API_BASE,
+            applicationId,
+            interactionToken,
+            body,
+            files,
+            fetcher,
+          }),
+        ),
+      ),
   });
 };
 
