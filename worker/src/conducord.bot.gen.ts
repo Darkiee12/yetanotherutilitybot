@@ -1,4 +1,4 @@
-import { Command, CommandGroup } from "conducord";
+import { Action, Command, CommandGroup } from "conducord";
 import botRoute0 from "./routes/bot/actions/gist/commit-button";
 import botRoute1 from "./routes/bot/actions/gist/diff-button";
 import botRoute2 from "./routes/bot/actions/gist/edit-again-button";
@@ -30,28 +30,28 @@ import botGroupMeta0 from "./routes/bot/commands/convert/_group";
 import botGroupMeta1 from "./routes/bot/commands/gist/_group";
 
 export const botRoutes = [
-  botRoute0,
-  botRoute1,
-  botRoute2,
-  botRoute3,
-  botRoute4,
-  botRoute5,
-  botRoute6,
-  botRoute7,
-  botRoute8,
-  botRoute9,
-  botRoute10,
-  botRoute11,
-  botRoute12,
-  botRoute13,
-  botRoute14,
-  botRoute15,
-  botRoute16,
-  botRoute17,
-  botRoute18,
-  botRoute19,
-  botRoute20,
-  botRoute21,
+  Action.bindPath(botRoute0, "actions/gist/commit-button"),
+  Action.bindPath(botRoute1, "actions/gist/diff-button"),
+  Action.bindPath(botRoute2, "actions/gist/edit-again-button"),
+  Action.bindPath(botRoute3, "actions/gist/edit-again-modal"),
+  Action.bindPath(botRoute4, "actions/gist/init-commit-button"),
+  Action.bindPath(botRoute5, "actions/gist/init-diff-button"),
+  Action.bindPath(botRoute6, "actions/gist/init-edit-button"),
+  Action.bindPath(botRoute7, "actions/gist/init-edit-modal"),
+  Action.bindPath(botRoute8, "actions/gist/init-setting-button"),
+  Action.bindPath(botRoute9, "actions/gist/init-setting-modal"),
+  Action.bindPath(botRoute10, "actions/gist/log-action"),
+  Action.bindPath(botRoute11, "actions/gist/log-open"),
+  Action.bindPath(botRoute12, "actions/gist/log-page"),
+  Action.bindPath(botRoute13, "actions/gist/log-select"),
+  Action.bindPath(botRoute14, "actions/gist/new-modal"),
+  Action.bindPath(botRoute15, "actions/gist/repost-button"),
+  Action.bindPath(botRoute16, "actions/gist/reveal-button"),
+  Action.bindPath(botRoute17, "actions/gist/setting-button"),
+  Action.bindPath(botRoute18, "actions/gist/setting-modal"),
+  Action.bindPath(botRoute19, "actions/gist/tool-select"),
+  Action.bindPath(botRoute20, "actions/gist/update-button"),
+  Action.bindPath(botRoute21, "actions/gist/update-modal"),
   CommandGroup.fromMeta({
     name: "convert",
     meta: botGroupMeta0,
