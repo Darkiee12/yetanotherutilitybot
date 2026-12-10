@@ -15,7 +15,8 @@ import { Array as Arr, Match, Option, Schema } from "effect";
 import { RoleId } from "effecord/model/role";
 import { UserId } from "effecord/model/user";
 import { GistConstants } from "@/features/gist/constants";
-import { CustomId } from "@/features/gist/custom-id";
+import { ActionLinks } from "@/conducord.actions.gen";
+import { CommitHash } from "@/features/gist/domain";
 import type { InitDraftState, Principal } from "@/features/gist/domain";
 import { GistSurface } from "@/features/gist/surface";
 import type { HeadModal } from "@/features/gist/wasm";
@@ -23,6 +24,7 @@ import { formatDeadlineChoiceLabel } from "./GistCard";
 
 const decodeUserId = Schema.decodeSync(UserId);
 const decodeRoleId = Schema.decodeSync(RoleId);
+const decodeCommitHash = Schema.decodeSync(CommitHash);
 
 const renderPrincipalDefault = (principal: Principal): UiNode =>
   Match.value(principal.kind).pipe(
@@ -127,7 +129,7 @@ export const GistInitEditModal = ({ state }: GistInitEditModalProps): UiNode => 
   );
 
   return (
-    <Modal customId={CustomId.encodeInitEditModal()} title={`Edit ${state.title}`.slice(0, 45)}>
+    <Modal customId={ActionLinks.gist.initEditModal()} title={`Edit ${state.title}`.slice(0, 45)}>
       <Label label="Content">
         <ParagraphInput
           field={GistConstants.MODAL_FIELD_CONTENT}
@@ -163,7 +165,7 @@ export const GistInitSettingsModal = ({ state, surface }: GistInitSettingsModalP
   );
 
   return (
-    <Modal customId={CustomId.encodeInitSettingModal()} title="New Gist Settings">
+    <Modal customId={ActionLinks.gist.initSettingModal()} title="New Gist Settings">
       <Label label="Title">
         <ShortInput
           field={GistConstants.MODAL_FIELD_TITLE}
@@ -219,7 +221,7 @@ export interface GistNewModalProps {
 }
 
 export const GistNewModal = ({ surface }: GistNewModalProps): UiNode => (
-  <Modal customId={CustomId.encodeNew()} title="Create New Gist">
+  <Modal customId={ActionLinks.gist.newModal()} title="Create New Gist">
     <Label label="Title">
       <ShortInput
         field={GistConstants.MODAL_FIELD_TITLE}
@@ -273,8 +275,8 @@ export const GistUpdateModal = ({
   <Modal
     customId={
       isEditAgain
-        ? CustomId.encodeEditAgainModal(originMsgId, baseHash)
-        : CustomId.encodeUpdateModal(originMsgId, baseHash)
+        ? ActionLinks.gist.editAgainModal(originMsgId, decodeCommitHash(baseHash))
+        : ActionLinks.gist.updateModal(originMsgId, decodeCommitHash(baseHash))
     }
     title={`Update ${title}`.slice(0, 45)}
   >
@@ -309,7 +311,7 @@ export const GistSettingsModal = ({
   head,
   surface,
 }: GistSettingsModalProps): UiNode => (
-  <Modal customId={CustomId.encodeSettingModal(originMsgId)} title="Gist Settings">
+  <Modal customId={ActionLinks.gist.settingModal(originMsgId)} title="Gist Settings">
     <Label label="Title">
       <ShortInput
         field={GistConstants.MODAL_FIELD_TITLE}

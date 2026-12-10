@@ -6,7 +6,8 @@ import { Effect, Layer, Option, Predicate, Schema } from "effect";
 import { ApplicationIntegrationType } from "effecord/model/application";
 import { Interaction, InteractionContextType } from "effecord/model/interaction";
 import { GistConstants } from "@/features/gist/constants";
-import { CustomId } from "@/features/gist/custom-id";
+import { ActionLinks } from "@/conducord.actions.gen";
+import { CommitHash, DraftHash, PositiveVersion } from "@/features/gist/domain";
 import { GistLockDO } from "@/features/gist/lock";
 import { GistSurface } from "@/features/gist/surface";
 import { GistTransport } from "@/features/gist/transport";
@@ -23,6 +24,10 @@ const wasmBytes = readFileSync(
 );
 
 GistCore.initWithModule(new WebAssembly.Module(wasmBytes));
+
+const decodeCommitHash = Schema.decodeSync(CommitHash);
+const decodeDraftHash = Schema.decodeSync(DraftHash);
+const decodePositiveVersion = Schema.decodeSync(PositiveVersion);
 
 const TEST_HEX_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const TEST_BASE64_SECRET = btoa("0123456789abcdef0123456789abcdef");
@@ -843,7 +848,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
         permissions: EXTERNAL_APPS_PERMS,
       },
       message: h.buildDiscordMessageJson(foreignInitMsg),
-      data: { custom_id: CustomId.encodeInitSettingButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.initSettingButton(), component_type: 2 },
     });
 
     const foreignAllowedJson = decodeInteractionResponse(await foreignSetBtnRes.json());
@@ -889,7 +894,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
         avatar: null,
       },
       message: h.buildDiscordMessageJson(dmInitMsg),
-      data: { custom_id: CustomId.encodeInitSettingButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.initSettingButton(), component_type: 2 },
     });
 
     const dmModalJson = decodeInteractionResponse(await dmModalRes.json());
@@ -915,7 +920,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
         avatar: null,
       },
       data: {
-        custom_id: CustomId.encodeNew(),
+        custom_id: ActionLinks.gist.newModal(),
         components: [
           {
             type: 18,
@@ -959,7 +964,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
         avatar: null,
       },
       message: h.buildDiscordMessageJson(publicMsg),
-      data: { custom_id: CustomId.encodeSettingButton(), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.settingButton(), component_type: 2 },
     });
 
     const bobSettingJson = decodeInteractionResponse(await bobSettingRes.json());
@@ -989,7 +994,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeNew(),
+        custom_id: ActionLinks.gist.newModal(),
         components: [
           {
             type: 18,
@@ -1038,7 +1043,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeUpdateModal("8001", head1.headHash),
+        custom_id: ActionLinks.gist.updateModal("8001", decodeCommitHash(head1.headHash)),
         components: [
           {
             type: 18,
@@ -1085,7 +1090,11 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: previewMsg1,
       data: {
-        custom_id: CustomId.encodeEditAgain("8001", head1.headHash, draft1Modal.draftHash),
+        custom_id: ActionLinks.gist.editAgainButton(
+          "8001",
+          decodeCommitHash(head1.headHash),
+          decodeDraftHash(draft1Modal.draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -1093,7 +1102,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
     const editAgainModalJson = decodeInteractionResponse(await editAgainRes.json());
     expect(editAgainModalJson.type).toBe(9);
     expect(editAgainModalJson.data?.custom_id).toBe(
-      CustomId.encodeEditAgainModal("8001", head1.headHash),
+      ActionLinks.gist.editAgainModal("8001", decodeCommitHash(head1.headHash)),
     );
 
     const editAgainSubmitRes = await h.dispatch({
@@ -1108,7 +1117,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: previewMsg1,
       data: {
-        custom_id: CustomId.encodeEditAgainModal("8001", head1.headHash),
+        custom_id: ActionLinks.gist.editAgainModal("8001", decodeCommitHash(head1.headHash)),
         components: [
           {
             type: 18,
@@ -1159,7 +1168,11 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: previewMsg2,
       data: {
-        custom_id: CustomId.encodeCommit("8001", head1.headHash, draft2Modal.draftHash),
+        custom_id: ActionLinks.gist.commitButton(
+          "8001",
+          decodeCommitHash(head1.headHash),
+          decodeDraftHash(draft2Modal.draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -1189,7 +1202,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       message: h.buildDiscordMessageJson(updatedPublicMsg),
-      data: { custom_id: CustomId.encodeLogPage(0), component_type: 2 },
+      data: { custom_id: ActionLinks.gist.logOpen(0), component_type: 2 },
     });
 
     expect(decodeInteractionResponse(await logOpenRes.json()).type).toBe(6);
@@ -1215,7 +1228,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: logMsg,
       data: {
-        custom_id: CustomId.encodeLogSelect(),
+        custom_id: ActionLinks.gist.logSelect(),
         component_type: 3,
         values: ["8001:1"],
       },
@@ -1242,7 +1255,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: inspectorMsg,
       data: {
-        custom_id: CustomId.encodeLogAction("8001", 1, "rev"),
+        custom_id: ActionLinks.gist.logAction("8001", decodePositiveVersion(1), "rev"),
         component_type: 2,
       },
     });
@@ -1275,7 +1288,11 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: revPreviewMsg,
       data: {
-        custom_id: CustomId.encodeCommit("8001", revDraftModal.baseHash, revDraftModal.draftHash),
+        custom_id: ActionLinks.gist.commitButton(
+          "8001",
+          decodeCommitHash(revDraftModal.baseHash),
+          decodeDraftHash(revDraftModal.draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -1318,7 +1335,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeNew(),
+        custom_id: ActionLinks.gist.newModal(),
         components: [
           {
             type: 18,
@@ -1360,7 +1377,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeUpdateModal("9001", head1.headHash),
+        custom_id: ActionLinks.gist.updateModal("9001", decodeCommitHash(head1.headHash)),
         components: [
           {
             type: 18,
@@ -1388,7 +1405,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: bobUser,
       data: {
-        custom_id: CustomId.encodeUpdateModal("9001", head1.headHash),
+        custom_id: ActionLinks.gist.updateModal("9001", decodeCommitHash(head1.headHash)),
         components: [
           {
             type: 18,
@@ -1416,7 +1433,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeUpdateModal("9001", head1.headHash),
+        custom_id: ActionLinks.gist.updateModal("9001", decodeCommitHash(head1.headHash)),
         components: [
           {
             type: 18,
@@ -1491,7 +1508,11 @@ describe("Hybrid Guild + User-Install architecture", () => {
         user: aliceUser,
         message: h.makeEphemeralMessage("9010", "200", followupA),
         data: {
-          custom_id: CustomId.encodeCommit("9001", head1.headHash, draftAData.draftHash),
+          custom_id: ActionLinks.gist.commitButton(
+            "9001",
+            decodeCommitHash(head1.headHash),
+            decodeDraftHash(draftAData.draftHash),
+          ),
           component_type: 2,
         },
       }),
@@ -1507,7 +1528,11 @@ describe("Hybrid Guild + User-Install architecture", () => {
         user: bobUser,
         message: h.makeEphemeralMessage("9011", "200", followupB),
         data: {
-          custom_id: CustomId.encodeCommit("9001", head1.headHash, draftBData.draftHash),
+          custom_id: ActionLinks.gist.commitButton(
+            "9001",
+            decodeCommitHash(head1.headHash),
+            decodeDraftHash(draftBData.draftHash),
+          ),
           component_type: 2,
         },
       }),
@@ -1551,7 +1576,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeNew(),
+        custom_id: ActionLinks.gist.newModal(),
         components: [
           {
             type: 18,
@@ -1592,7 +1617,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeUpdateModal("9002", expHead.headHash),
+        custom_id: ActionLinks.gist.updateModal("9002", decodeCommitHash(expHead.headHash)),
         components: [
           {
             type: 18,
@@ -1640,7 +1665,11 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: h.makeEphemeralMessage("9012", "200", expFollowup),
       data: {
-        custom_id: CustomId.encodeCommit("9002", expHead.headHash, expDraft.draftHash),
+        custom_id: ActionLinks.gist.commitButton(
+          "9002",
+          decodeCommitHash(expHead.headHash),
+          decodeDraftHash(expDraft.draftHash),
+        ),
         component_type: 2,
       },
     });
@@ -1679,7 +1708,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeNew(),
+        custom_id: ActionLinks.gist.newModal(),
         components: [
           {
             type: 18,
@@ -1723,7 +1752,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeNew(),
+        custom_id: ActionLinks.gist.newModal(),
         components: [
           {
             type: 18,
@@ -1790,7 +1819,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: h.buildDiscordMessageJson(expiredStoredMsg),
       data: {
-        custom_id: CustomId.encodeUpdateButton(),
+        custom_id: ActionLinks.gist.updateButton(),
         component_type: 2,
       },
     });
@@ -1812,7 +1841,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
     const lazyPatchJson = JSON.stringify(lazyPatch.payload);
     expect(lazyPatchJson).toContain(" · Read-only");
     expect(lazyPatchJson).toContain(
-      `"label":"Update","disabled":true,"type":2,"style":1,"custom_id":"${CustomId.encodeUpdateButton()}"`,
+      `"label":"Update","disabled":true,"type":2,"style":1,"custom_id":"${ActionLinks.gist.updateButton()}"`,
     );
 
     const lazyFollowup = requireOption(
@@ -1843,7 +1872,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       authorizing_integration_owners: { "1": "1001" },
       user: aliceUser,
       data: {
-        custom_id: CustomId.encodeSettingModal("9101"),
+        custom_id: ActionLinks.gist.settingModal("9101"),
         components: [
           {
             type: 18,
@@ -1872,7 +1901,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
     const unlockJson = JSON.stringify(unlockPatch.payload);
     expect(unlockJson).not.toContain("Read-only");
     expect(unlockJson).toContain(
-      `"label":"Update","disabled":false,"type":2,"style":1,"custom_id":"${CustomId.encodeUpdateButton()}"`,
+      `"label":"Update","disabled":false,"type":2,"style":1,"custom_id":"${ActionLinks.gist.updateButton()}"`,
     );
 
     await h.dispatch({
@@ -1887,7 +1916,7 @@ describe("Hybrid Guild + User-Install architecture", () => {
       user: aliceUser,
       message: h.buildDiscordMessageJson(noDlMsg),
       data: {
-        custom_id: CustomId.encodeToolSelect(),
+        custom_id: ActionLinks.gist.toolSelect(),
         component_type: 3,
         values: ["meta"],
       },

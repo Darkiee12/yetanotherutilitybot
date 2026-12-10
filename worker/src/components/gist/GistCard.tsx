@@ -12,9 +12,10 @@ import {
   TextDisplay,
 } from "conducord/ui";
 import type { UiNode } from "conducord/ui";
-import { Array as Arr, Match, Option } from "effect";
+import { Array as Arr, Match, Option, Schema } from "effect";
 import { GistConstants } from "@/features/gist/constants";
-import { CustomId } from "@/features/gist/custom-id";
+import { ActionLinks } from "@/conducord.actions.gen";
+import { CommitHash, DraftHash, PositiveVersion } from "@/features/gist/domain";
 import type { InitDraftState } from "@/features/gist/domain";
 import type {
   CardRender,
@@ -24,6 +25,10 @@ import type {
   MetadataInspect,
   PrepareDraftResult,
 } from "@/features/gist/wasm";
+
+const decodeCommitHash = Schema.decodeSync(CommitHash);
+const decodeDraftHash = Schema.decodeSync(DraftHash);
+const decodePositiveVersion = Schema.decodeSync(PositiveVersion);
 
 const resolveExtLabel = (ext: string | null | undefined): string =>
   Option.fromNullishOr(ext).pipe(
@@ -57,19 +62,19 @@ export const GistPublicCard = ({ card }: GistPublicCardProps): UiNode => (
     <ActionRow>
       <Button
         style="primary"
-        customId={CustomId.encodeUpdateButton()}
+        customId={ActionLinks.gist.updateButton()}
         label="Update"
         disabled={card.isReadOnly}
       />
       {card.spoiler && (
-        <Button style="secondary" customId={CustomId.encodeRevealButton()} label="Reveal" />
+        <Button style="secondary" customId={ActionLinks.gist.revealButton()} label="Reveal" />
       )}
-      <Button style="secondary" customId={CustomId.encodeLogPage(0)} label="Log" />
-      <Button style="secondary" customId={CustomId.encodeSettingButton()} label="Setting" />
-      <Button style="secondary" customId={CustomId.encodeRepostButton()} label="Repost" />
+      <Button style="secondary" customId={ActionLinks.gist.logOpen(0)} label="Log" />
+      <Button style="secondary" customId={ActionLinks.gist.settingButton()} label="Setting" />
+      <Button style="secondary" customId={ActionLinks.gist.repostButton()} label="Repost" />
     </ActionRow>
     <ActionRow>
-      <StringSelect customId={CustomId.encodeToolSelect()} placeholder="Inspect & Tools...">
+      <StringSelect customId={ActionLinks.gist.toolSelect()} placeholder="Inspect & Tools...">
         <SelectOption label="Advance View" value="adv" description="Line-numbered view of HEAD" />
         <SelectOption label="Blame" value="blm" description="Line-by-line authorship history" />
         <SelectOption
@@ -179,18 +184,22 @@ export const GistInitCard = ({ state }: GistInitCardProps): UiNode => {
       <ActionRow>
         <Button
           style="success"
-          customId={CustomId.encodeInitCommitButton()}
+          customId={ActionLinks.gist.initCommitButton()}
           label="Commit"
           disabled={!hasContent}
         />
         <Button
           style="secondary"
-          customId={CustomId.encodeInitDiffButton()}
+          customId={ActionLinks.gist.initDiffButton()}
           label="Diff"
           disabled={!hasContent}
         />
-        <Button style="primary" customId={CustomId.encodeInitEditButton()} label="Edit" />
-        <Button style="secondary" customId={CustomId.encodeInitSettingButton()} label="Settings" />
+        <Button style="primary" customId={ActionLinks.gist.initEditButton()} label="Edit" />
+        <Button
+          style="secondary"
+          customId={ActionLinks.gist.initSettingButton()}
+          label="Settings"
+        />
       </ActionRow>
       <File url={`attachment://${GistConstants.INIT_FILENAME}`} spoiler />
     </Container>
@@ -232,17 +241,29 @@ export const GistDraftPreview = ({ originMsgId, draft }: GistDraftPreviewProps):
     <ActionRow>
       <Button
         style="success"
-        customId={CustomId.encodeCommit(originMsgId, draft.baseHash, draft.draftHash)}
+        customId={ActionLinks.gist.commitButton(
+          originMsgId,
+          decodeCommitHash(draft.baseHash),
+          decodeDraftHash(draft.draftHash),
+        )}
         label="Commit"
       />
       <Button
         style="secondary"
-        customId={CustomId.encodeDiff(originMsgId, draft.baseHash, draft.draftHash)}
+        customId={ActionLinks.gist.diffButton(
+          originMsgId,
+          decodeCommitHash(draft.baseHash),
+          decodeDraftHash(draft.draftHash),
+        )}
         label="Diff"
       />
       <Button
         style="primary"
-        customId={CustomId.encodeEditAgain(originMsgId, draft.baseHash, draft.draftHash)}
+        customId={ActionLinks.gist.editAgainButton(
+          originMsgId,
+          decodeCommitHash(draft.baseHash),
+          decodeDraftHash(draft.draftHash),
+        )}
         label="Edit Again"
       />
     </ActionRow>
@@ -292,12 +313,20 @@ export const GistRevertPreview = ({
       <ActionRow>
         <Button
           style="success"
-          customId={CustomId.encodeCommit(originMsgId, commit.headHash, draftHash)}
+          customId={ActionLinks.gist.commitButton(
+            originMsgId,
+            decodeCommitHash(commit.headHash),
+            decodeDraftHash(draftHash),
+          )}
           label="Commit"
         />
         <Button
           style="secondary"
-          customId={CustomId.encodeDiff(originMsgId, commit.headHash, draftHash)}
+          customId={ActionLinks.gist.diffButton(
+            originMsgId,
+            decodeCommitHash(commit.headHash),
+            decodeDraftHash(draftHash),
+          )}
           label="Diff"
         />
       </ActionRow>
@@ -322,7 +351,7 @@ export const GistLogPage = ({
     <Separator divider spacing="small" />
     {log.entries.length > 0 && (
       <ActionRow>
-        <StringSelect customId={CustomId.encodeLogSelect()} placeholder="Inspect a commit...">
+        <StringSelect customId={ActionLinks.gist.logSelect()} placeholder="Inspect a commit...">
           {Arr.map(log.entries, (entry) => (
             <SelectOption
               label={`v${entry.version} (${entry.hash}) — ${entry.message}`.slice(0, 100)}
@@ -339,13 +368,13 @@ export const GistLogPage = ({
     <ActionRow>
       <Button
         style="secondary"
-        customId={CustomId.encodeLogPage(Math.max(0, log.page - 1), originMsgId)}
+        customId={ActionLinks.gist.logPage(originMsgId, Math.max(0, log.page - 1))}
         label="Previous"
         disabled={log.page <= 0}
       />
       <Button
         style="secondary"
-        customId={CustomId.encodeLogPage(log.page + 1, originMsgId)}
+        customId={ActionLinks.gist.logPage(originMsgId, log.page + 1)}
         label="Next"
         disabled={log.page + 1 >= log.totalPages}
       />
@@ -371,29 +400,49 @@ export const GistCommitInspector = ({
     <ActionRow>
       <Button
         style="secondary"
-        customId={CustomId.encodeLogAction(originMsgId, commit.version, "snap")}
+        customId={ActionLinks.gist.logAction(
+          originMsgId,
+          decodePositiveVersion(commit.version),
+          "snap",
+        )}
         label="View Snapshot"
       />
       <Button
         style="secondary"
-        customId={CustomId.encodeLogAction(originMsgId, commit.version, "dprev")}
+        customId={ActionLinks.gist.logAction(
+          originMsgId,
+          decodePositiveVersion(commit.version),
+          "dprev",
+        )}
         label="Diff vs Prev"
         disabled={commit.version <= 1}
       />
       <Button
         style="secondary"
-        customId={CustomId.encodeLogAction(originMsgId, commit.version, "dhead")}
+        customId={ActionLinks.gist.logAction(
+          originMsgId,
+          decodePositiveVersion(commit.version),
+          "dhead",
+        )}
         label="Diff vs HEAD"
         disabled={commit.version === commit.headVersion}
       />
       <Button
         style="primary"
-        customId={CustomId.encodeLogAction(originMsgId, commit.version, "rev")}
+        customId={ActionLinks.gist.logAction(
+          originMsgId,
+          decodePositiveVersion(commit.version),
+          "rev",
+        )}
         label={`Revert to v${commit.version}`}
       />
       <Button
         style="secondary"
-        customId={CustomId.encodeLogAction(originMsgId, commit.version, "frk")}
+        customId={ActionLinks.gist.logAction(
+          originMsgId,
+          decodePositiveVersion(commit.version),
+          "frk",
+        )}
         label={`Fork at v${commit.version}`}
       />
     </ActionRow>

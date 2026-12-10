@@ -1,10 +1,9 @@
 import { Action, Invocation } from "conducord";
 import { Effect } from "effect";
-import { GistActionCodecs, GistActionIds } from "@/features/gist/custom-id";
+import { GistActionCodecs } from "@/features/gist/custom-id";
 import { LogHandlers } from "@/features/gist/handlers/log";
 
 export default Action.button({
-  id: GistActionIds.LogAction,
   params: [
     GistActionCodecs.Snowflake,
     GistActionCodecs.PositiveVersion,
