@@ -1,4 +1,4 @@
-import { Embed, EmbedDescription, EmbedFooter, Format } from "conducord/ui";
+import { CodeBlock, Embed, EmbedDescription, EmbedFooter, EmbedTitle, Format } from "conducord/ui";
 import type { UiNode } from "conducord/ui";
 import { GistConstants } from "@/features/gist/constants";
 import type { FormattedView, StaleConflict } from "@/features/gist/wasm";
@@ -9,10 +9,10 @@ export interface GistRawSourceEmbedProps {
 }
 
 export const GistRawSourceEmbed = ({ view, filename }: GistRawSourceEmbedProps): UiNode => (
-  <Embed
-    title={`${view.title} (v${view.version} · ${view.hash})`}
-    color={GistConstants.ACCENT_INFO}
-  >
+  <Embed color={GistConstants.ACCENT_INFO}>
+    <EmbedTitle>
+      {view.title} (v{view.version} · <Format code>{view.hash}</Format>)
+    </EmbedTitle>
     <EmbedDescription>{view.rawContent.slice(0, 4096)}</EmbedDescription>
     <EmbedFooter text={`Raw source attached as ${filename}`} />
   </Embed>
@@ -53,7 +53,7 @@ export const GistStaleConflictEmbed = ({ conflict }: GistStaleConflictEmbedProps
       {conflict.inlineOk ? (
         <>
           {"Your unsaved draft is attached and shown below:\n"}
-          <Format codeBlock={conflict.ext}>{conflict.unsavedContent}</Format>
+          <CodeBlock language={conflict.ext}>{conflict.unsavedContent}</CodeBlock>
         </>
       ) : (
         "Your full unsaved draft is attached below as a downloadable file."
@@ -85,7 +85,7 @@ export const GistAnchorExpiredEmbed = ({
       {inlineOk ? (
         <>
           {"Your unsaved draft is attached and shown below:\n"}
-          <Format codeBlock="txt">{unsavedContent}</Format>
+          <CodeBlock language="txt">{unsavedContent}</CodeBlock>
         </>
       ) : (
         <>

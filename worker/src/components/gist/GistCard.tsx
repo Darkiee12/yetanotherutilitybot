@@ -1,6 +1,7 @@
 import {
   ActionRow,
   Button,
+  CodeBlock,
   Container,
   File,
   Format,
@@ -158,7 +159,7 @@ export const GistInitCard = ({ state }: GistInitCardProps): UiNode => {
       <TextDisplay>
         {hasContent ? (
           <>
-            <Format codeBlock={extLabel}>{state.content}</Format>
+            <CodeBlock language={extLabel}>{state.content}</CodeBlock>
             {state.spoiler && (
               <>
                 {"\n"}
@@ -437,7 +438,7 @@ export const GistCodeNotice = ({
       <Format heading={3}>{heading}</Format>
     </TextDisplay>
     <TextDisplay>
-      <Format codeBlock={lang}>{code}</Format>
+      <CodeBlock language={lang}>{code}</CodeBlock>
     </TextDisplay>
   </Container>
 );
@@ -464,7 +465,7 @@ export const GistDiffView = ({ diff }: GistDiffViewProps): UiNode => (
       </Format>
     </TextDisplay>
     <TextDisplay>
-      <Format codeBlock="diff">{diff.diffText}</Format>
+      <CodeBlock language="diff">{diff.diffText}</CodeBlock>
     </TextDisplay>
   </Container>
 );
