@@ -18,8 +18,8 @@
     "sync": "conducord sync --app src/index.ts"
   },
   "dependencies": {
-    "conducord": "https://github.com/Darkiee12/conducord/releases/download/v0.4.1/conducord-0.4.1.tgz",
-    "effecord": "github:Darkiee12/effecord#main",
+    "conducord": "https://github.com/Darkiee12/conducord/releases/download/v0.4.2/conducord-0.4.2.tgz",
+    "effecord": "github:Darkiee12/effecord#perf/worker-cpu-optimization",
     "effect": "^4.2.0"
   },
   "devDependencies": {

@@ -12,11 +12,15 @@ import {
   TextDisplay,
 } from "conducord/ui";
 import type { UiNode } from "conducord/ui";
-import { Array as Arr, Match, Option, Schema } from "effect";
+import { Array as Arr, Brand, Match, Option } from "effect";
 import { GistConstants } from "@/features/gist/constants";
 import { ActionLinks } from "@/conducord.actions.gen";
-import { CommitHash, DraftHash, PositiveVersion } from "@/features/gist/domain";
-import type { InitDraftState } from "@/features/gist/domain";
+import type {
+  CommitHash,
+  DraftHash,
+  InitDraftState,
+  PositiveVersion,
+} from "@/features/gist/domain";
 import type {
   CardRender,
   CommitInspect,
@@ -26,9 +30,9 @@ import type {
   PrepareDraftResult,
 } from "@/features/gist/wasm";
 
-const decodeCommitHash = Schema.decodeSync(CommitHash);
-const decodeDraftHash = Schema.decodeSync(DraftHash);
-const decodePositiveVersion = Schema.decodeSync(PositiveVersion);
+const toCommitHash = Brand.nominal<CommitHash>();
+const toDraftHash = Brand.nominal<DraftHash>();
+const toPositiveVersion = Brand.nominal<PositiveVersion>();
 
 const resolveExtLabel = (ext: string | null | undefined): string =>
   Option.fromNullishOr(ext).pipe(
@@ -211,65 +215,58 @@ export interface GistDraftPreviewProps {
   readonly draft: PrepareDraftResult;
 }
 
-export const GistDraftPreview = ({ originMsgId, draft }: GistDraftPreviewProps): UiNode => (
-  <Container
-    accentColor={draft.headMoved ? GistConstants.ACCENT_WARNING : GistConstants.ACCENT_PREVIEW}
-  >
-    <TextDisplay>
-      <Format heading={3}>{`Draft Preview — ${draft.title}`}</Format>
-      {"\nMessage: "}
-      <Format code>{draft.commitMessage}</Format>
-      {" | Diff: "}
-      <Format code>{`+${draft.added} -${draft.removed}`}</Format>
-      {" | Base: "}
-      <Format code>{draft.baseHash}</Format>
-      {`\nEphemeral draft expires after ${GistConstants.EPHEMERAL_TTL_MINUTES} minutes.`}
-      {draft.headMoved && (
-        <>
-          {"\n"}
-          <Format bold>Warning:</Format>
-          {" HEAD moved from "}
-          <Format code>{draft.baseHash}</Format>
-          {" to "}
-          <Format code>{draft.headHash}</Format>
-          {` (v${draft.headVersion}) while you were editing. Committing will report a stale conflict without overwriting newer edits.`}
-        </>
-      )}
-    </TextDisplay>
-    <TextDisplay>{draft.renderedBody}</TextDisplay>
-    <Separator divider spacing="small" />
-    <ActionRow>
-      <Button
-        style="success"
-        customId={ActionLinks.gist.commitButton(
-          originMsgId,
-          decodeCommitHash(draft.baseHash),
-          decodeDraftHash(draft.draftHash),
+export const GistDraftPreview = ({ originMsgId, draft }: GistDraftPreviewProps): UiNode => {
+  const baseHash = toCommitHash(draft.baseHash);
+  const draftHash = toDraftHash(draft.draftHash);
+
+  return (
+    <Container
+      accentColor={draft.headMoved ? GistConstants.ACCENT_WARNING : GistConstants.ACCENT_PREVIEW}
+    >
+      <TextDisplay>
+        <Format heading={3}>{`Draft Preview — ${draft.title}`}</Format>
+        {"\nMessage: "}
+        <Format code>{draft.commitMessage}</Format>
+        {" | Diff: "}
+        <Format code>{`+${draft.added} -${draft.removed}`}</Format>
+        {" | Base: "}
+        <Format code>{draft.baseHash}</Format>
+        {`\nEphemeral draft expires after ${GistConstants.EPHEMERAL_TTL_MINUTES} minutes.`}
+        {draft.headMoved && (
+          <>
+            {"\n"}
+            <Format bold>Warning:</Format>
+            {" HEAD moved from "}
+            <Format code>{draft.baseHash}</Format>
+            {" to "}
+            <Format code>{draft.headHash}</Format>
+            {` (v${draft.headVersion}) while you were editing. Committing will report a stale conflict without overwriting newer edits.`}
+          </>
         )}
-        label="Commit"
-      />
-      <Button
-        style="secondary"
-        customId={ActionLinks.gist.diffButton(
-          originMsgId,
-          decodeCommitHash(draft.baseHash),
-          decodeDraftHash(draft.draftHash),
-        )}
-        label="Diff"
-      />
-      <Button
-        style="primary"
-        customId={ActionLinks.gist.editAgainButton(
-          originMsgId,
-          decodeCommitHash(draft.baseHash),
-          decodeDraftHash(draft.draftHash),
-        )}
-        label="Edit Again"
-      />
-    </ActionRow>
-    <File url={`attachment://${GistConstants.DRAFT_FILENAME}`} spoiler />
-  </Container>
-);
+      </TextDisplay>
+      <TextDisplay>{draft.renderedBody}</TextDisplay>
+      <Separator divider spacing="small" />
+      <ActionRow>
+        <Button
+          style="success"
+          customId={ActionLinks.gist.commitButton(originMsgId, baseHash, draftHash)}
+          label="Commit"
+        />
+        <Button
+          style="secondary"
+          customId={ActionLinks.gist.diffButton(originMsgId, baseHash, draftHash)}
+          label="Diff"
+        />
+        <Button
+          style="primary"
+          customId={ActionLinks.gist.editAgainButton(originMsgId, baseHash, draftHash)}
+          label="Edit Again"
+        />
+      </ActionRow>
+      <File url={`attachment://${GistConstants.DRAFT_FILENAME}`} spoiler />
+    </Container>
+  );
+};
 
 export interface GistRevertPreviewProps {
   readonly originMsgId: string;
@@ -282,6 +279,9 @@ export const GistRevertPreview = ({
   commit,
   draftHash,
 }: GistRevertPreviewProps): UiNode => {
+  const headHash = toCommitHash(commit.headHash);
+  const brandedDraftHash = toDraftHash(draftHash);
+
   const revertMsg = Option.getOrElse(
     Option.fromNullishOr(commit.revertMessage),
     () => `Revert to v${commit.version}`,
@@ -313,20 +313,12 @@ export const GistRevertPreview = ({
       <ActionRow>
         <Button
           style="success"
-          customId={ActionLinks.gist.commitButton(
-            originMsgId,
-            decodeCommitHash(commit.headHash),
-            decodeDraftHash(draftHash),
-          )}
+          customId={ActionLinks.gist.commitButton(originMsgId, headHash, brandedDraftHash)}
           label="Commit"
         />
         <Button
           style="secondary"
-          customId={ActionLinks.gist.diffButton(
-            originMsgId,
-            decodeCommitHash(commit.headHash),
-            decodeDraftHash(draftHash),
-          )}
+          customId={ActionLinks.gist.diffButton(originMsgId, headHash, brandedDraftHash)}
           label="Diff"
         />
       </ActionRow>
@@ -393,62 +385,46 @@ export const GistCommitInspector = ({
   originMsgId,
   commit,
   includeAnchorFile = false,
-}: GistCommitInspectorProps): UiNode => (
-  <Container accentColor={GistConstants.ACCENT_INFO}>
-    <TextDisplay>{commit.formattedText}</TextDisplay>
-    <Separator divider spacing="small" />
-    <ActionRow>
-      <Button
-        style="secondary"
-        customId={ActionLinks.gist.logAction(
-          originMsgId,
-          decodePositiveVersion(commit.version),
-          "snap",
-        )}
-        label="View Snapshot"
-      />
-      <Button
-        style="secondary"
-        customId={ActionLinks.gist.logAction(
-          originMsgId,
-          decodePositiveVersion(commit.version),
-          "dprev",
-        )}
-        label="Diff vs Prev"
-        disabled={commit.version <= 1}
-      />
-      <Button
-        style="secondary"
-        customId={ActionLinks.gist.logAction(
-          originMsgId,
-          decodePositiveVersion(commit.version),
-          "dhead",
-        )}
-        label="Diff vs HEAD"
-        disabled={commit.version === commit.headVersion}
-      />
-      <Button
-        style="primary"
-        customId={ActionLinks.gist.logAction(
-          originMsgId,
-          decodePositiveVersion(commit.version),
-          "rev",
-        )}
-        label={`Revert to v${commit.version}`}
-      />
-      <Button
-        style="secondary"
-        customId={ActionLinks.gist.logAction(
-          originMsgId,
-          decodePositiveVersion(commit.version),
-          "frk",
-        )}
-        label={`Fork at v${commit.version}`}
-      />
-    </ActionRow>
-    {includeAnchorFile && <File url={`attachment://${GistConstants.ANCHOR_FILENAME}`} spoiler />}
-  </Container>
-);
+}: GistCommitInspectorProps): UiNode => {
+  const version = toPositiveVersion(commit.version);
+
+  return (
+    <Container accentColor={GistConstants.ACCENT_INFO}>
+      <TextDisplay>{commit.formattedText}</TextDisplay>
+      <Separator divider spacing="small" />
+      <ActionRow>
+        <Button
+          style="secondary"
+          customId={ActionLinks.gist.logAction(originMsgId, version, "snap")}
+          label="View Snapshot"
+        />
+        <Button
+          style="secondary"
+          customId={ActionLinks.gist.logAction(originMsgId, version, "dprev")}
+          label="Diff vs Prev"
+          disabled={commit.version <= 1}
+        />
+        <Button
+          style="secondary"
+          customId={ActionLinks.gist.logAction(originMsgId, version, "dhead")}
+          label="Diff vs HEAD"
+          disabled={commit.version === commit.headVersion}
+        />
+        <Button
+          style="primary"
+          customId={ActionLinks.gist.logAction(originMsgId, version, "rev")}
+          label={`Revert to v${commit.version}`}
+        />
+        <Button
+          style="secondary"
+          customId={ActionLinks.gist.logAction(originMsgId, version, "frk")}
+          label={`Fork at v${commit.version}`}
+        />
+      </ActionRow>
+      {includeAnchorFile && <File url={`attachment://${GistConstants.ANCHOR_FILENAME}`} spoiler />}
+    </Container>
+  );
+};
 
 export interface GistNoticeProps {
   readonly heading: string;
