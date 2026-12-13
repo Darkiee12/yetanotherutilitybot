@@ -16,4 +16,8 @@ wasm-bindgen \
   --out-dir "${OUT_DIR}" \
   "${ROOT_DIR}/target/wasm32-unknown-unknown/release/gistcord_core.wasm"
 
+if command -v wasm-opt >/dev/null 2>&1; then
+  wasm-opt -Oz "${OUT_DIR}/gistcord_core_bg.wasm" -o "${OUT_DIR}/gistcord_core_bg.wasm"
+fi
+
 ls -lh "${OUT_DIR}/gistcord_core_bg.wasm"
