@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-14
+
+### Changed
+- Removed `nodejs_compat` compatibility flag from `worker/wrangler.jsonc` and dropped unused `node:zlib` ambient type shims to reduce Cloudflare Worker cold-start overhead.
+- Switched `gistcord_core_bg.wasm` in `worker/src/features/gist/wasm.ts` from eager module-evaluation initialization to lazy one-time initialization on first WASM invocation so `/convert` cold starts skip WASM instantiation CPU.
+- Updated `scripts/build-wasm.sh` to run `wasm-opt -Oz` on `gistcord_core_bg.wasm` when `wasm-opt` is available.
+
 ## [0.2.0] - 2026-12-10
 
 ### Changed

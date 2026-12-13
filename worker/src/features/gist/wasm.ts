@@ -457,11 +457,6 @@ const utf8Decoder = new TextDecoder();
 
 let initialized = false;
 
-if (wasmModule instanceof WebAssembly.Module) {
-  initSync({ module: wasmModule });
-  initialized = true;
-}
-
 const initWithModule = (mod: WebAssembly.Module): void => {
   if (!initialized) {
     initSync({ module: mod });
