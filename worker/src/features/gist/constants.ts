@@ -1,12 +1,7 @@
 export const GistConstants = {
-  COMMAND_NAME: "gist",
   SUBCOMMAND_NEW: "new",
   SUBCOMMAND_FORK: "fork",
   SUBCOMMAND_HELP: "help",
-  OPTION_MESSAGE_URL: "message_url",
-  OPTION_DEPTH: "depth",
-  CUSTOM_ID_PREFIX: "gist:",
-  MAX_CUSTOM_ID_LEN: 100,
   HISTORY_FILENAME: "history.gistcord",
   DRAFT_FILENAME: "draft.gistcord",
   INIT_FILENAME: "init.gistcord",

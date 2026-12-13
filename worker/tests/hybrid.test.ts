@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { WorkerHandler } from "conducord";
-import { Effect, Layer, Option, Predicate, Schema } from "effect";
+import { Context, Effect, Option, Predicate, Schema } from "effect";
+import { fastInteractionCodec } from "effecord/interactions/fast";
 import { ApplicationIntegrationType } from "effecord/model/application";
 import { Interaction, InteractionContextType } from "effecord/model/interaction";
 import { GistConstants } from "@/features/gist/constants";
@@ -410,6 +411,13 @@ const createHybridHarness = async () => {
     },
   };
 
+  const worker = WorkerHandler.make(yaubApp, {
+    publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
+    codec: fastInteractionCodec,
+    requestContext: (_r: Request, e: WorkerEnv) =>
+      Context.make(YaubEnv, { env: e, fetcher: mockFetch }),
+  });
+
   const dispatch = async (payload: Readonly<Record<string, Schema.Json>>) => {
     const timestamp = "1700000000";
     const body = JSON.stringify(payload);
@@ -427,12 +435,6 @@ const createHybridHarness = async () => {
     });
 
     const pending: Array<Promise<unknown>> = [];
-
-    const worker = WorkerHandler.make(yaubApp, {
-      publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
-      requestLayer: (_r: Request, e: WorkerEnv) =>
-        Layer.succeed(YaubEnv, { env: e, fetcher: mockFetch }),
-    });
 
     const res = await worker.fetch(req, env, {
       waitUntil: (p) => {

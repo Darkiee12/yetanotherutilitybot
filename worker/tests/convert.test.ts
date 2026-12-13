@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { InteractionDispatcher } from "conducord";
-import { DateTime, Effect, Layer, Match, Option, Schema } from "effect";
+import { InteractionDispatcher, WorkerHandler } from "conducord";
+import { Context, DateTime, Effect, Layer, Match, Option, Schema } from "effect";
+import { fastInteractionCodec } from "effecord/interactions/fast";
 import { ApplicationId } from "effecord/model/application";
 import {
   ApplicationCommandOptionType,
@@ -27,6 +28,7 @@ import { NumberFormatter } from "@/features/convert/format";
 import { PairParser, PairQuery } from "@/features/convert/parser";
 import type { WorkerEnv } from "@/env";
 import { ConvertDeps, type ConvertDepsService, YaubEnv } from "@/services";
+import { DiscordConstants } from "@/shared/constants";
 import { yaubApp } from "@/index";
 
 const FAKE_ENV: WorkerEnv = {
@@ -907,5 +909,149 @@ describe("ConvertFeature router integration", () => {
 
       expect(data.embeds?.[0]?.title).toBe("Incompatible Units");
     }
+  });
+});
+
+const WorkerConvertResponseSchema = Schema.Struct({
+  type: Schema.Finite,
+  data: Schema.Struct({
+    embeds: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          title: Schema.optional(Schema.String),
+          description: Schema.optional(Schema.String),
+        }),
+      ),
+    ),
+    choices: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          value: Schema.String,
+        }),
+      ),
+    ),
+  }),
+});
+
+const decodeWorkerConvertResponse = Schema.decodeUnknownSync(WorkerConvertResponseSchema);
+
+const bytesToHex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+describe("/convert WorkerHandler + fastInteractionCodec integration", () => {
+  test("handles signed /convert index slash command and autocomplete over WorkerHandler", async () => {
+    const keypair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+
+    const publicKeyHex = bytesToHex(
+      new Uint8Array(await crypto.subtle.exportKey("raw", keypair.publicKey)),
+    );
+
+    const env: WorkerEnv = {
+      ...FAKE_ENV,
+      DISCORD_PUBLIC_KEY: publicKeyHex,
+    };
+
+    const worker = WorkerHandler.make(yaubApp, {
+      publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
+      codec: fastInteractionCodec,
+      requestContext: (_req: Request, e: WorkerEnv) => Context.make(YaubEnv, { env: e }),
+    });
+
+    const sendSigned = async (payload: Readonly<Record<string, Schema.Json>>) => {
+      const timestamp = "1700000000";
+      const body = JSON.stringify(payload);
+
+      const sig = new Uint8Array(
+        await crypto.subtle.sign(
+          { name: "Ed25519" },
+          keypair.privateKey,
+          new TextEncoder().encode(`${timestamp}${body}`),
+        ),
+      );
+
+      const req = new Request("https://worker.test/interactions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [DiscordConstants.SIGNATURE_HEADER]: bytesToHex(sig),
+          [DiscordConstants.TIMESTAMP_HEADER]: timestamp,
+        },
+        body,
+      });
+
+      const pending: Array<Promise<unknown>> = [];
+
+      const res = await worker.fetch(req, env, {
+        waitUntil: (p) => {
+          pending.push(p);
+        },
+      });
+
+      await Promise.all(pending);
+
+      return res;
+    };
+
+    const cmdRes = await sendSigned({
+      id: "1001",
+      application_id: env.DISCORD_APPLICATION_ID,
+      type: InteractionType.enums.ApplicationCommand,
+      token: "tok-convert-cmd",
+      version: 1,
+      data: {
+        id: "3001",
+        name: ConvertConstants.COMMAND_NAME,
+        type: ApplicationCommandType.enums.ChatInput,
+        options: [
+          {
+            name: ConvertConstants.SUBCOMMAND_INDEX,
+            type: ApplicationCommandOptionType.enums.SubCommand,
+            options: [
+              { name: "value", type: ApplicationCommandOptionType.enums.String, value: "7" },
+              { name: "unit", type: ApplicationCommandOptionType.enums.String, value: "cm -> mm" },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(cmdRes.status).toBe(200);
+    const cmdJson = decodeWorkerConvertResponse(await cmdRes.json());
+    expect(cmdJson.type).toBe(InteractionCallbackType.enums.ChannelMessageWithSource);
+    expect(cmdJson.data.embeds?.[0]?.title).toBe("7 cm = 70 mm");
+    expect(cmdJson.data.embeds?.[0]?.description).toContain("1 cm = 10 mm");
+
+    const autoRes = await sendSigned({
+      id: "1002",
+      application_id: env.DISCORD_APPLICATION_ID,
+      type: InteractionType.enums.ApplicationCommandAutocomplete,
+      token: "tok-convert-auto",
+      version: 1,
+      data: {
+        id: "3001",
+        name: ConvertConstants.COMMAND_NAME,
+        type: ApplicationCommandType.enums.ChatInput,
+        options: [
+          {
+            name: ConvertConstants.SUBCOMMAND_INDEX,
+            type: ApplicationCommandOptionType.enums.SubCommand,
+            options: [
+              {
+                name: "unit",
+                type: ApplicationCommandOptionType.enums.String,
+                value: "km -> mi",
+                focused: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(autoRes.status).toBe(200);
+    const autoJson = decodeWorkerConvertResponse(await autoRes.json());
+    expect(autoJson.type).toBe(InteractionCallbackType.enums.ApplicationCommandAutocompleteResult);
+    expect(autoJson.data.choices?.some((choice) => choice.value === "km -> mi")).toBe(true);
   });
 });

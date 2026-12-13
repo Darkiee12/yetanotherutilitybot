@@ -41,6 +41,7 @@ export default defineConfig({
     "conducord/valid-responder-root": "error",
     "conducord/component-bounds": "error",
     "conducord/dynamic-component-bounds": "warn",
+    "conducord/text-limits": "error",
     "oxc/no-accumulating-spread": "error",
     "eslint/curly": "error",
     "eslint/eqeqeq": "error",

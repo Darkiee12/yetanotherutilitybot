@@ -37,9 +37,13 @@ export default Command.make({
         Option.fromUndefinedOr(d.rateFetcher),
       ).pipe(Option.getOrElse(() => CurrencyConverter.fetchFromFrankfurter));
 
-      const referenceUtc = Option.flatMap(depsOpt, (d) =>
+      const referenceUtcOpt = Option.flatMap(depsOpt, (d) =>
         Option.fromUndefinedOr(d.referenceUtc),
-      ).pipe(Option.getOrElse(() => DateTime.nowUnsafe()));
+      );
+
+      const referenceUtc = Option.isSome(referenceUtcOpt)
+        ? referenceUtcOpt.value
+        : yield* DateTime.now;
 
       const isEphemeral = Option.getOrElse(options.ephemeral, () => false);
 

@@ -9,8 +9,8 @@ import type {
 import type { Message } from "effecord/model/message";
 import { YaubEnv } from "@/services";
 import { AttachmentCache } from "@/shared/cache";
-import { DiscordClient } from "@/shared/discord";
-import { Gzip } from "@/shared/gzip";
+import { DiscordClient, type UploadFile } from "@/shared/discord";
+import { Gzip, type GzipError } from "@/shared/gzip";
 import { GistConstants } from "@/features/gist/constants";
 import { GistAuth, type InitDraftState, InitDraftStateSchema } from "@/features/gist/domain";
 import { GistPayloads } from "@/components/gist/payloads";
@@ -22,7 +22,6 @@ const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 
 const decodeInitState = Schema.decodeUnknownEffect(Schema.fromJsonString(InitDraftStateSchema));
-const encodeInitState = Schema.encodeEffect(Schema.fromJsonString(InitDraftStateSchema));
 
 const INITIAL_DRAFT_STATE: InitDraftState = {
   title: GistConstants.DEFAULT_INIT_TITLE,
@@ -35,13 +34,28 @@ const INITIAL_DRAFT_STATE: InitDraftState = {
   spoiler: false,
 };
 
-const encodeInitUpload = (state: InitDraftState) =>
-  encodeInitState(state).pipe(
-    Effect.flatMap((json) => Gzip.compress(utf8Encoder.encode(json))),
+let cachedInitialDraftGzip: Option.Option<Uint8Array> = Option.none();
+
+const encodeInitUpload = (state: InitDraftState): Effect.Effect<UploadFile, GzipError> =>
+  Gzip.compress(utf8Encoder.encode(JSON.stringify(state))).pipe(
     Effect.map((compressed) =>
       DiscordClient.makeUploadFile(GistConstants.INIT_FILENAME, compressed),
     ),
   );
+
+const getInitialDraftUpload = (): Effect.Effect<UploadFile, GzipError> =>
+  Option.match(cachedInitialDraftGzip, {
+    onSome: (compressed) =>
+      Effect.succeed(DiscordClient.makeUploadFile(GistConstants.INIT_FILENAME, compressed)),
+    onNone: () =>
+      Gzip.compress(utf8Encoder.encode(JSON.stringify(INITIAL_DRAFT_STATE))).pipe(
+        Effect.map((compressed) => {
+          cachedInitialDraftGzip = Option.some(compressed);
+
+          return DiscordClient.makeUploadFile(GistConstants.INIT_FILENAME, compressed);
+        }),
+      ),
+  });
 
 const loadInitStateFromMessage = (message: Message, fetcher?: typeof fetch) =>
   Option.match(DiscordClient.extractFileAttachment(message, GistConstants.INIT_FILENAME), {
@@ -64,7 +78,7 @@ const handleNewCommand = (interaction: ApplicationCommandInteraction) =>
     const surface = yield* GistSurface.resolve(interaction);
     yield* GistSurface.assertCanCreatePublic(surface);
 
-    const upload = yield* encodeInitUpload(INITIAL_DRAFT_STATE);
+    const upload = yield* getInitialDraftUpload();
 
     yield* InitialResponder.replyUi(GistPayloads.initCard(INITIAL_DRAFT_STATE, [upload]));
   }).pipe(

@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { decodeCustomId, WorkerHandler } from "conducord";
-import { Effect, Exit, Fiber, Layer, Option, Predicate, Result, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Fiber, Option, Predicate, Result, Schema } from "effect";
+import { fastInteractionCodec } from "effecord/interactions/fast";
 import { Permission } from "effecord/model/permission";
 import type { WorkerEnv } from "@/env";
 import { YaubEnv } from "@/services";
@@ -444,6 +445,13 @@ const createMockHarness = async () => {
     },
   };
 
+  const worker = WorkerHandler.make(yaubApp, {
+    publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
+    codec: fastInteractionCodec,
+    requestContext: (_r: Request, e: WorkerEnv) =>
+      Context.make(YaubEnv, { env: e, fetcher: mockFetch }),
+  });
+
   const dispatch = async (payload: MockInteractionPayload) => {
     const enriched: MockInteractionPayload =
       payload.member !== undefined &&
@@ -459,12 +467,6 @@ const createMockHarness = async () => {
 
     const req = await signInteractionRequest(keys.privateKey, enriched);
     const pending: Array<Promise<unknown>> = [];
-
-    const worker = WorkerHandler.make(yaubApp, {
-      publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
-      requestLayer: (_r: Request, e: WorkerEnv) =>
-        Layer.succeed(YaubEnv, { env: e, fetcher: mockFetch }),
-    });
 
     const res = await worker.fetch(req, env, {
       waitUntil: (p) => {
@@ -551,7 +553,8 @@ describe("gistcord modular worker & DO end-to-end", () => {
 
     const bareWorker = WorkerHandler.make(yaubApp, {
       publicKey: (e: WorkerEnv) => e.DISCORD_PUBLIC_KEY,
-      requestLayer: (_r: Request, e: WorkerEnv) => Layer.succeed(YaubEnv, { env: e }),
+      codec: fastInteractionCodec,
+      requestContext: (_r: Request, e: WorkerEnv) => Context.make(YaubEnv, { env: e }),
     });
 
     const getRes = await bareWorker.fetch(
@@ -1746,6 +1749,8 @@ describe("Gzip streaming bounds and error safety", () => {
       }),
     );
 
-    expect(Exit.isFailure(interruptedExit) || Exit.isSuccess(interruptedExit)).toBe(true);
+    expect(Exit.isSuccess(interruptedExit) || Cause.hasInterruptsOnly(interruptedExit.cause)).toBe(
+      true,
+    );
   });
 });

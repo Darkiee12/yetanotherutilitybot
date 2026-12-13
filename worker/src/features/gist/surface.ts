@@ -6,13 +6,13 @@ import {
   interactionContext,
   interactionOwners,
 } from "effecord/model/interaction";
-import type { PermissionFlag, PermissionFlags } from "effecord/model/permission";
 import type { User } from "effecord/model/user";
 import { GistConstants } from "./constants";
 import {
   AuthorizedAdmin,
   AuthorizedEditor,
   DeadlineExpiredError,
+  hasPermission,
   PermissionDeniedError,
   type Principal,
 } from "./domain";
@@ -41,9 +41,6 @@ export type GistSurface = Data.TaggedEnum<{
 }>;
 
 const SurfaceEnum = Data.taggedEnum<GistSurface>();
-
-const hasPermission = (permsOpt: Option.Option<PermissionFlags>, flag: PermissionFlag): boolean =>
-  Option.exists(permsOpt, (perms) => perms.has("Administrator") || perms.has(flag));
 
 const inferContext = (interaction: ContextualInteraction): InteractionContextType =>
   Option.getOrElse(interactionContext(interaction), () =>

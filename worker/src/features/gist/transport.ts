@@ -7,7 +7,7 @@ import {
   interactionContext,
   interactionOwners,
 } from "effecord/model/interaction";
-import type { PermissionFlag, PermissionFlags } from "effecord/model/permission";
+import { hasPermission } from "./domain";
 
 export type GistTransport = Data.TaggedEnum<{
   readonly BotChannel: {
@@ -34,9 +34,6 @@ export const LockTransportSchema = Schema.Union([
 export type LockTransport = typeof LockTransportSchema.Type;
 
 export const LockTransport = Data.taggedEnum<LockTransport>();
-
-const hasPermission = (permsOpt: Option.Option<PermissionFlags>, flag: PermissionFlag): boolean =>
-  Option.exists(permsOpt, (perms) => perms.has("Administrator") || perms.has(flag));
 
 const hasGuildAuth = (interaction: ContextualInteraction): boolean => {
   const isGuildCtx = Option.exists(

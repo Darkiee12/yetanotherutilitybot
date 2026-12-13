@@ -1,7 +1,6 @@
 import { InitialResponder } from "conducord";
-import { Effect, Match, Option } from "effect";
+import { Array as Arr, Effect, Match, Option } from "effect";
 import type { MessageComponentInteraction } from "effecord/model/interaction";
-import { ComponentType } from "effecord/model/message";
 import { YaubEnv } from "@/services";
 import { AnchorToken } from "@/shared/anchor";
 import { DiscordClient } from "@/shared/discord";
@@ -156,19 +155,14 @@ const parseLogSelectValue = (
   return Option.all({ originMsgId, version });
 };
 
-const handleLogSelect = (interaction: MessageComponentInteraction) =>
+const handleLogSelect = (interaction: MessageComponentInteraction, values: ReadonlyArray<string>) =>
   HandlerContext.withPatchOriginalError(
     interaction,
     Effect.gen(function* () {
       const { env, fetcher } = yield* YaubEnv;
       const transport = GistTransport.resolve(interaction, env.DISCORD_APPLICATION_ID);
 
-      const selectedOpt =
-        interaction.data.componentType === ComponentType.enums.StringSelect
-          ? Option.fromUndefinedOr(interaction.data.values[0]).pipe(
-              Option.flatMap(parseLogSelectValue),
-            )
-          : Option.none();
+      const selectedOpt = Arr.head(values).pipe(Option.flatMap(parseLogSelectValue));
 
       if (Option.isNone(selectedOpt)) {
         yield* HandlerContext.patchOriginalError(

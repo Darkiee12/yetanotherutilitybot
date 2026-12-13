@@ -1,6 +1,6 @@
 import { InitialResponder } from "conducord";
 import { Ui } from "conducord/ui";
-import { Effect, Option, Predicate, Redacted } from "effect";
+import { Effect, Option, Redacted } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
   MessageComponentInteraction,
@@ -88,15 +88,18 @@ const handleUpdateButton = (interaction: MessageComponentInteraction) =>
       }),
     );
   }).pipe(
-    Effect.catch((err) => {
-      const msg = Predicate.hasProperty(err, "reason")
-        ? String(err.reason)
-        : Predicate.hasProperty(err, "deadline")
-          ? "The edit deadline for this gist has passed."
-          : HandlerContext.formatErrorMessage(err);
-
-      return HandlerContext.replyEphemeralError("Cannot Edit Gist", msg);
-    }),
+    Effect.catchTag("DeadlineExpiredError", () =>
+      HandlerContext.replyEphemeralError(
+        "Cannot Edit Gist",
+        "The edit deadline for this gist has passed.",
+      ),
+    ),
+    Effect.catch((err) =>
+      HandlerContext.replyEphemeralError(
+        "Cannot Edit Gist",
+        HandlerContext.formatErrorMessage(err),
+      ),
+    ),
   );
 
 const handleUpdateModalSubmit = (

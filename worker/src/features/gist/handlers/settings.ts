@@ -1,5 +1,5 @@
 import { InitialResponder } from "conducord";
-import { Array as Arr, Effect, Option, Predicate } from "effect";
+import { Array as Arr, Effect, Option } from "effect";
 import { ModalFields } from "effecord/interactions";
 import type {
   MessageComponentInteraction,
@@ -28,13 +28,12 @@ const handleSettingButton = (interaction: MessageComponentInteraction) =>
 
     yield* InitialResponder.modalUi(GistPayloads.settingsModal(String(message.id), head, surface));
   }).pipe(
-    Effect.catch((err) => {
-      const msg = Predicate.hasProperty(err, "reason")
-        ? String(err.reason)
-        : HandlerContext.formatErrorMessage(err);
-
-      return HandlerContext.replyEphemeralError("Cannot Open Settings", msg);
-    }),
+    Effect.catch((err) =>
+      HandlerContext.replyEphemeralError(
+        "Cannot Open Settings",
+        HandlerContext.formatErrorMessage(err),
+      ),
+    ),
   );
 
 const parseSettingsModalInputs = (interaction: ModalSubmitInteraction, surface: GistSurface) => {

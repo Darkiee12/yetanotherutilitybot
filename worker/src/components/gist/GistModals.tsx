@@ -11,7 +11,7 @@ import {
   ShortInput,
 } from "conducord/ui";
 import type { UiNode } from "conducord/ui";
-import { Array as Arr, Match, Option, Schema } from "effect";
+import { Array as Arr, Match, Option, Result, Schema } from "effect";
 import { RoleId } from "effecord/model/role";
 import { UserId } from "effecord/model/user";
 import { GistConstants } from "@/features/gist/constants";
@@ -22,15 +22,22 @@ import { GistSurface } from "@/features/gist/surface";
 import type { HeadModal } from "@/features/gist/wasm";
 import { formatDeadlineChoiceLabel } from "./GistCard";
 
-const decodeUserId = Schema.decodeSync(UserId);
-const decodeRoleId = Schema.decodeSync(RoleId);
+const decodeUserIdOption = Schema.decodeUnknownOption(UserId);
+const decodeRoleIdOption = Schema.decodeUnknownOption(RoleId);
 const decodeCommitHash = Schema.decodeSync(CommitHash);
 
-const renderPrincipalDefault = (principal: Principal): UiNode =>
-  Match.value(principal.kind).pipe(
-    Match.when("user", () => <DefaultValue type="user" id={decodeUserId(principal.id)} />),
-    Match.when("role", () => <DefaultValue type="role" id={decodeRoleId(principal.id)} />),
-    Match.exhaustive,
+const renderPrincipalDefault = (principal: Principal): Result.Result<UiNode, undefined> =>
+  Result.fromOption(
+    Match.value(principal.kind).pipe(
+      Match.when("user", () =>
+        Option.map(decodeUserIdOption(principal.id), (id) => <DefaultValue type="user" id={id} />),
+      ),
+      Match.when("role", () =>
+        Option.map(decodeRoleIdOption(principal.id), (id) => <DefaultValue type="role" id={id} />),
+      ),
+      Match.exhaustive,
+    ),
+    () => undefined,
   );
 
 interface DeadlineSelectFieldProps {
@@ -65,28 +72,35 @@ const AllowedEditorsField = ({
   guildDescription,
 }: AllowedEditorsFieldProps): UiNode =>
   GistSurface.$match(surface, {
-    Guild: () => (
-      <Label label="Allowed Editors" description={guildDescription}>
-        {defaultEditors.length > 0 ? (
-          <ModalMentionableSelect
-            field={GistConstants.MODAL_FIELD_EDITORS}
-            required={false}
-            minValues={0}
-            maxValues={GistConstants.MAX_ALLOWED_EDITORS}
-          >
-            {Arr.map(defaultEditors, renderPrincipalDefault)}
-          </ModalMentionableSelect>
-        ) : (
-          <ModalMentionableSelect
-            field={GistConstants.MODAL_FIELD_EDITORS}
-            required={false}
-            minValues={0}
-            maxValues={GistConstants.MAX_ALLOWED_EDITORS}
-            placeholder="Leave empty to allow anyone"
-          />
-        )}
-      </Label>
-    ),
+    Guild: () => {
+      const renderedDefaults = Arr.filterMap(
+        Arr.take(defaultEditors, GistConstants.MAX_ALLOWED_EDITORS),
+        renderPrincipalDefault,
+      );
+
+      return (
+        <Label label="Allowed Editors" description={guildDescription}>
+          {renderedDefaults.length > 0 ? (
+            <ModalMentionableSelect
+              field={GistConstants.MODAL_FIELD_EDITORS}
+              required={false}
+              minValues={0}
+              maxValues={GistConstants.MAX_ALLOWED_EDITORS}
+            >
+              {renderedDefaults}
+            </ModalMentionableSelect>
+          ) : (
+            <ModalMentionableSelect
+              field={GistConstants.MODAL_FIELD_EDITORS}
+              required={false}
+              minValues={0}
+              maxValues={GistConstants.MAX_ALLOWED_EDITORS}
+              placeholder="Leave empty to allow anyone"
+            />
+          )}
+        </Label>
+      );
+    },
     DirectMessage: () => (
       <Label label="Allowed Editors" description="Choose who can edit this gist in this chat">
         <ModalStringSelect

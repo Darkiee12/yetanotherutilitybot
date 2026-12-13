@@ -145,13 +145,18 @@ const handleRepostButton = (interaction: MessageComponentInteraction) =>
 
     yield* InitialResponder.replyUi(GistPayloads.publicCard(card, { files: [upload] }));
   }).pipe(
-    Effect.catch((err) => {
-      const msg = Predicate.hasProperty(err, "reason")
-        ? String(err.reason)
-        : HandlerContext.formatErrorMessage(err);
-
-      return HandlerContext.replyEphemeralError("Cannot Repost Gist", msg);
-    }),
+    Effect.catchTag("DeadlineExpiredError", () =>
+      HandlerContext.replyEphemeralError(
+        "Cannot Repost Gist",
+        "The edit deadline for this gist has passed.",
+      ),
+    ),
+    Effect.catch((err) =>
+      HandlerContext.replyEphemeralError(
+        "Cannot Repost Gist",
+        HandlerContext.formatErrorMessage(err),
+      ),
+    ),
   );
 
 const handleRevealButton = (interaction: MessageComponentInteraction) =>

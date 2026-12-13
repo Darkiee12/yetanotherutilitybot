@@ -1,4 +1,4 @@
-import { Action } from "conducord";
+import { Action, type ActionLinkFn } from "conducord";
 import type botRoute0 from "./routes/bot/actions/gist/commit-button";
 import type botRoute1 from "./routes/bot/actions/gist/diff-button";
 import type botRoute2 from "./routes/bot/actions/gist/edit-again-button";
@@ -22,7 +22,34 @@ import type botRoute19 from "./routes/bot/actions/gist/tool-select";
 import type botRoute20 from "./routes/bot/actions/gist/update-button";
 import type botRoute21 from "./routes/bot/actions/gist/update-modal";
 
-export const ActionLinks = {
+export interface ActionLinks {
+  readonly gist: {
+    readonly commitButton: ActionLinkFn<typeof botRoute0>;
+    readonly diffButton: ActionLinkFn<typeof botRoute1>;
+    readonly editAgainButton: ActionLinkFn<typeof botRoute2>;
+    readonly editAgainModal: ActionLinkFn<typeof botRoute3>;
+    readonly initCommitButton: ActionLinkFn<typeof botRoute4>;
+    readonly initDiffButton: ActionLinkFn<typeof botRoute5>;
+    readonly initEditButton: ActionLinkFn<typeof botRoute6>;
+    readonly initEditModal: ActionLinkFn<typeof botRoute7>;
+    readonly initSettingButton: ActionLinkFn<typeof botRoute8>;
+    readonly initSettingModal: ActionLinkFn<typeof botRoute9>;
+    readonly logAction: ActionLinkFn<typeof botRoute10>;
+    readonly logOpen: ActionLinkFn<typeof botRoute11>;
+    readonly logPage: ActionLinkFn<typeof botRoute12>;
+    readonly logSelect: ActionLinkFn<typeof botRoute13>;
+    readonly newModal: ActionLinkFn<typeof botRoute14>;
+    readonly repostButton: ActionLinkFn<typeof botRoute15>;
+    readonly revealButton: ActionLinkFn<typeof botRoute16>;
+    readonly settingButton: ActionLinkFn<typeof botRoute17>;
+    readonly settingModal: ActionLinkFn<typeof botRoute18>;
+    readonly toolSelect: ActionLinkFn<typeof botRoute19>;
+    readonly updateButton: ActionLinkFn<typeof botRoute20>;
+    readonly updateModal: ActionLinkFn<typeof botRoute21>;
+  };
+}
+
+export const ActionLinks: ActionLinks = {
   gist: {
     commitButton: Action.link<typeof botRoute0>("actions/gist/commit-button", "7vQtAb"),
     diffButton: Action.link<typeof botRoute1>("actions/gist/diff-button", "zqFz1c"),
@@ -47,4 +74,4 @@ export const ActionLinks = {
     updateButton: Action.link<typeof botRoute20>("actions/gist/update-button", "2dUZEq"),
     updateModal: Action.link<typeof botRoute21>("actions/gist/update-modal", "Q6RWqG"),
   },
-} as const;
+};
