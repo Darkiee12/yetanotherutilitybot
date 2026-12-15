@@ -1,5 +1,5 @@
 import { Data, HashMap, Option, RegExp as EffectRegExp, String as Str } from "effect";
-import { ConvertConstants } from "../constants";
+import { ConvertConstants } from "@/features/convert/constants";
 import { ExprToken, ExpressionError } from "./ast";
 
 export type LexOutcome = Data.TaggedEnum<{

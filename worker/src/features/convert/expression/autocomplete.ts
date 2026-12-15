@@ -1,11 +1,11 @@
 import { Array as Arr, Option, String as Str } from "effect";
-import type { AutocompleteChoice } from "../autocomplete";
-import { ConvertConstants } from "../constants";
-import { CurrencyCatalog } from "../currency";
-import type { CurrencyCode, CurrencyDefinition } from "../currency";
-import { CompoundTargetCatalog, DisplayFormatter } from "../display-policy";
-import { Units } from "../units";
-import type { UnitCode, UnitDimension } from "../units";
+import type { AutocompleteChoice } from "@/features/convert/autocomplete";
+import { ConvertConstants } from "@/features/convert/constants";
+import { CurrencyCatalog } from "@/features/convert/currency";
+import type { CurrencyCode, CurrencyDefinition } from "@/features/convert/currency";
+import { CompoundTargetCatalog, DisplayFormatter } from "@/features/convert/display-policy";
+import { Units } from "@/features/convert/units";
+import type { UnitCode, UnitDimension } from "@/features/convert/units";
 import { BoundExpression, BoundTarget, ExpressionOutcome } from "./ast";
 import type { BoundUnitTerm } from "./ast";
 import { BindOutcome, ExpressionBinder } from "./binder";

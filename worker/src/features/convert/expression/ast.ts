@@ -1,8 +1,8 @@
 import { Data } from "effect";
 import type { Option } from "effect";
-import type { CurrencyDefinition } from "../currency";
-import type { CompoundTargetDef } from "../display-policy";
-import type { AnyUnit, UnitDimension } from "../units";
+import type { CurrencyDefinition } from "@/features/convert/currency";
+import type { CompoundTargetDef } from "@/features/convert/display-policy";
+import type { AnyUnit, UnitDimension } from "@/features/convert/units";
 
 export type ExprToken = Data.TaggedEnum<{
   readonly Number: {

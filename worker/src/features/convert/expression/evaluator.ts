@@ -1,9 +1,13 @@
 import { Array as Arr, Effect, Option } from "effect";
-import { CurrencyConverter } from "../currency";
-import type { CurrencyDefinition, CurrencyRateFetcher, FrankfurterRate } from "../currency";
-import { DisplayFormatter, RegionalAlternates } from "../display-policy";
-import { UnitConversion } from "../units";
-import type { AnyUnit } from "../units";
+import { CurrencyConverter } from "@/features/convert/currency";
+import type {
+  CurrencyDefinition,
+  CurrencyRateFetcher,
+  FrankfurterRate,
+} from "@/features/convert/currency";
+import { DisplayFormatter, RegionalAlternates } from "@/features/convert/display-policy";
+import { UnitConversion } from "@/features/convert/units";
+import type { AnyUnit } from "@/features/convert/units";
 import { BoundExpression, BoundTarget, ExpressionError, ExpressionOutcome } from "./ast";
 import type { BoundUnitTerm } from "./ast";
 import { BindOutcome, ExpressionBinder } from "./binder";

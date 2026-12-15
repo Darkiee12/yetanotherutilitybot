@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
-import type { CurrencyRateFetcher } from "../currency";
-import { ConvertResult } from "../dispatch";
+import type { CurrencyRateFetcher } from "@/features/convert/currency";
+import { ConvertResult } from "@/features/convert/dispatch";
 import { ExpressionError, ExpressionOutcome } from "./ast";
 import { ExpressionEvaluator } from "./evaluator";
 

@@ -238,6 +238,14 @@ describe("ExpressionEvaluator", () => {
 
     expect(doubleIn.equation).toBe("5 ft = 60 in");
 
+    const bareInch = await expectSuccess("10 in -> cm");
+
+    expect(bareInch.equation).toBe("10 in = 25.4 cm");
+
+    const inchPlusFoot = await expectSuccess("6 in + 1 ft -> in");
+
+    expect(inchPlusFoot.equation).toBe("6 in 1 ft = 18 in");
+
     const tripleIn = await expectSuccess("5 ft 10 in in cm");
 
     expect(tripleIn.equation).toBe("5 ft 10 in = 177.8 cm");

@@ -1,9 +1,9 @@
 import { Array as Arr, Data, Option, String as Str } from "effect";
-import { ConvertConstants } from "../constants";
-import { CurrencyCatalog } from "../currency";
-import { CompoundTargetCatalog } from "../display-policy";
-import { UnitConversion, Units } from "../units";
-import type { AnyUnit } from "../units";
+import { ConvertConstants } from "@/features/convert/constants";
+import { CurrencyCatalog } from "@/features/convert/currency";
+import { CompoundTargetCatalog } from "@/features/convert/display-policy";
+import { UnitConversion, Units } from "@/features/convert/units";
+import type { AnyUnit } from "@/features/convert/units";
 import { BoundExpression, BoundTarget, ExprToken, ExpressionError } from "./ast";
 import type { BoundUnitTerm } from "./ast";
 import { ExpressionLexer, LexOutcome } from "./lexer";
@@ -20,6 +20,19 @@ export type BindOutcome = Data.TaggedEnum<{
 export const BindOutcome = Data.taggedEnum<BindOutcome>();
 
 const CONNECTOR_WORDS = new Set<string>(["to", "into", "as"]);
+
+const UNIT_MODIFIER_WORDS = new Set<string>(["sq", "square", "cu", "cubic"]);
+
+const isTargetStartToken = (token: ExprToken): boolean =>
+  ExprToken.$match(token, {
+    Word: () => true,
+    CurrencySymbol: () => true,
+    Prime: () => true,
+    DoublePrime: () => true,
+    Number: () => false,
+    Sign: () => false,
+    Arrow: () => false,
+  });
 
 const isWordToken = (token: ExprToken): Option.Option<string> =>
   ExprToken.$match(token, {
@@ -87,17 +100,24 @@ const splitSourceAndTarget = (tokens: ReadonlyArray<ExprToken>): SplitTokens => 
   for (let i = 1; i < tokens.length - 1; i += 1) {
     const tokenOpt = Arr.get(tokens, i);
     const prevOpt = Arr.get(tokens, i - 1);
+    const nextOpt = Arr.get(tokens, i + 1);
 
-    if (Option.isNone(tokenOpt) || Option.isNone(prevOpt)) {
+    if (Option.isNone(tokenOpt) || Option.isNone(prevOpt) || Option.isNone(nextOpt)) {
       continue;
     }
 
     const wordOpt = isWordToken(tokenOpt.value);
+    const prevWordOpt = isWordToken(prevOpt.value);
+
+    const prevIsModifier =
+      Option.isSome(prevWordOpt) && UNIT_MODIFIER_WORDS.has(prevWordOpt.value.toLowerCase());
 
     if (
       Option.isSome(wordOpt) &&
       wordOpt.value.toLowerCase() === "in" &&
-      !isNumberToken(prevOpt.value)
+      !isNumberToken(prevOpt.value) &&
+      !prevIsModifier &&
+      isTargetStartToken(nextOpt.value)
     ) {
       return {
         source: tokens.slice(0, i),
