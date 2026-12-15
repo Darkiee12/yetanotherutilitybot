@@ -15,16 +15,54 @@ import type { CommitHash, DraftHash } from "@/features/gist/domain";
 import { GistPayloads } from "@/components/gist/payloads";
 import { GistSurface } from "@/features/gist/surface";
 import { GistTransport } from "@/features/gist/transport";
-import { GistCore } from "@/features/gist/wasm";
+import { GistCore, type HeadModal } from "@/features/gist/wasm";
+import type { Message } from "effecord/model/message";
 import { HandlerContext, InteractionContextError } from "./context";
+
+interface UpdateButtonMemoEntry {
+  readonly message: Message;
+  readonly raw: Uint8Array;
+  readonly head: HeadModal;
+}
+
+const updateButtonHeadMemo = new WeakMap<MessageComponentInteraction, UpdateButtonMemoEntry>();
+
+const preloadUpdateButtonHead = (interaction: MessageComponentInteraction) =>
+  Effect.gen(function* () {
+    const { fetcher } = yield* YaubEnv;
+    const message = yield* HandlerContext.extractMessage(interaction);
+    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
+    const head = yield* GistCore.readHeadForModal(raw);
+
+    updateButtonHeadMemo.set(interaction, { message, raw, head });
+
+    return head;
+  });
+
+const takeUpdateButtonHead = (interaction: MessageComponentInteraction) => {
+  const cached = updateButtonHeadMemo.get(interaction);
+
+  if (cached !== undefined) {
+    updateButtonHeadMemo.delete(interaction);
+
+    return Effect.succeed(cached);
+  }
+
+  return Effect.gen(function* () {
+    const { fetcher } = yield* YaubEnv;
+    const message = yield* HandlerContext.extractMessage(interaction);
+    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
+    const head = yield* GistCore.readHeadForModal(raw);
+
+    return { message, raw, head };
+  });
+};
 
 const handleUpdateButton = (interaction: MessageComponentInteraction) =>
   Effect.gen(function* () {
     const { env, fetcher } = yield* YaubEnv;
     const surface = yield* GistSurface.resolve(interaction);
-    const message = yield* HandlerContext.extractMessage(interaction);
-    const { raw } = yield* HandlerContext.loadHistoryFromMessage(message, fetcher);
-    const head = yield* GistCore.readHeadForModal(raw);
+    const { message, raw, head } = yield* takeUpdateButtonHead(interaction);
     const nowUnixSec = HandlerContext.nowUnixSec();
     const deadlineOpt = Option.fromNullishOr(head.deadline);
 
@@ -426,6 +464,7 @@ const handleDiffButton = (interaction: MessageComponentInteraction, originMsgId:
   );
 
 export const EditHandlers = {
+  preloadUpdateButtonHead,
   handleUpdateButton,
   handleUpdateModalSubmit,
   handleEditAgainButton,
