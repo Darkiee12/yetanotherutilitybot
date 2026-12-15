@@ -126,7 +126,9 @@ export const VolumeCodeSchema = Schema.Literals([
   "tbsp",
   "cup",
   "pt_us",
+  "pt_uk",
   "qt_us",
+  "qt_uk",
   "gal_us",
   "gal_uk",
 ]);

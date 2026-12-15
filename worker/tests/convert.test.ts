@@ -368,7 +368,7 @@ describe("ConvertFeature router integration", () => {
 
     const subNames = convertDef?.options?.map((opt) => opt.name) ?? [];
 
-    expect(subNames).toEqual(["help", "index"]);
+    expect(subNames).toEqual(["expression", "help", "index", "unit"]);
   });
 
   test("handles autocomplete interactions for /convert index unit and /convert help category", async () => {
@@ -569,9 +569,9 @@ describe("ConvertFeature router integration", () => {
 
     const okData = Option.getOrThrow(extractMessage(okResp));
 
-    expect(okData.embeds?.[0]?.title).toBe("100 USD = 2540000 VND");
+    expect(okData.embeds?.[0]?.title).toBe("100.00 USD = 2,540,000 VND");
     expect(okData.embeds?.[0]?.description).toBe(
-      "1 USD = 25400 VND\n-# USD: US Dollar ($) · VND: Vietnamese Dong (₫) · Rate as of 2026-12-08 (Frankfurter)",
+      "1 USD = 25,400 VND\n-# USD: US Dollar ($) · VND: Vietnamese Dong (₫) · Rate as of 2026-12-08 (Frankfurter)",
     );
 
     const failResp = await Effect.runPromise(

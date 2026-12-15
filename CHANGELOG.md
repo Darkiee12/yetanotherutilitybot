@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-15
+
+### Added
+- Added `/convert expression` subcommand with live answer-first autocomplete and a `CONVERT_EXPRESSION_ENABLED=false` kill switch for natural expressions and compound measurements (`5'10" -> cm`, `178 cm -> ft in`, `10 ft - 6 in -> ft`, `2h 30m -> min`, `8 lb 4 oz -> kg`, `$100 -> VND`).
+- Added declarative `DisplayPolicy` (`ValueFormat` and `RateLineFormat`) supporting ISO 4217 minor-unit currency formatting, `AutoInvertSubUnit` rate flipping (`< 0.1`), temperature/fuel formula lines, and signed `MixedRadix` compound targets (`ft in`, `lb oz`, `st lb`, `h m s`) with carry-over clamping.
+- Added US Customary defaults (`gal`, `pt`, `qt`, `fl oz`, `mpg`, `ton`) with side-aware UK Imperial alternates (`pt_uk`, `qt_uk`) in a muted `-#` footer, plus isolate-scoped in-memory FX rate caching for zero-network-I/O autocomplete previews.
+
+### Changed
+- Renamed `/convert index` to `/convert unit` while keeping `/convert index` as a temporary compatibility route for cached Discord clients, and updated `/convert help` accordingly.
+- Fixed `Units` lowercase token lookup precedence so bare `gal` resolves to `gal_us` rather than `gal_acc`.
+
 ## [0.2.1] - 2026-12-14
 
 ### Changed

@@ -21,11 +21,13 @@ import botRoute18 from "./routes/bot/actions/gist/setting-modal";
 import botRoute19 from "./routes/bot/actions/gist/tool-select";
 import botRoute20 from "./routes/bot/actions/gist/update-button";
 import botRoute21 from "./routes/bot/actions/gist/update-modal";
-import botRoute22 from "./routes/bot/commands/convert/help";
-import botRoute23 from "./routes/bot/commands/convert/index";
-import botRoute24 from "./routes/bot/commands/gist/fork";
-import botRoute25 from "./routes/bot/commands/gist/help";
-import botRoute26 from "./routes/bot/commands/gist/new";
+import botRoute22 from "./routes/bot/commands/convert/expression";
+import botRoute23 from "./routes/bot/commands/convert/help";
+import botRoute24 from "./routes/bot/commands/convert/index";
+import botRoute25 from "./routes/bot/commands/convert/unit";
+import botRoute26 from "./routes/bot/commands/gist/fork";
+import botRoute27 from "./routes/bot/commands/gist/help";
+import botRoute28 from "./routes/bot/commands/gist/new";
 import botGroupMeta0 from "./routes/bot/commands/convert/_group";
 import botGroupMeta1 from "./routes/bot/commands/gist/_group";
 
@@ -55,15 +57,20 @@ export const botRoutes = [
   CommandGroup.fromMeta({
     name: "convert",
     meta: botGroupMeta0,
-    subcommands: [Command.bindName(botRoute22, "help"), Command.bindName(botRoute23, "index")],
+    subcommands: [
+      Command.bindName(botRoute22, "expression"),
+      Command.bindName(botRoute23, "help"),
+      Command.bindName(botRoute24, "index"),
+      Command.bindName(botRoute25, "unit"),
+    ],
   }),
   CommandGroup.fromMeta({
     name: "gist",
     meta: botGroupMeta1,
     subcommands: [
-      Command.bindName(botRoute24, "fork"),
-      Command.bindName(botRoute25, "help"),
-      Command.bindName(botRoute26, "new"),
+      Command.bindName(botRoute26, "fork"),
+      Command.bindName(botRoute27, "help"),
+      Command.bindName(botRoute28, "new"),
     ],
   }),
 ] as const;

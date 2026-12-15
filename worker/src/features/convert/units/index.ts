@@ -142,7 +142,7 @@ const BY_EXACT_CODE = HashMap.fromIterable<string, AnyUnit>(
 );
 
 const BY_LOWER_TOKEN = HashMap.fromIterable<string, AnyUnit>(
-  Arr.flatMap(ALL_UNITS, (u) => [
+  Arr.flatMap(Arr.reverse(ALL_UNITS), (u) => [
     [u.code.toLowerCase(), u] as const,
     [u.symbol.toLowerCase(), u] as const,
     [u.name.toLowerCase(), u] as const,

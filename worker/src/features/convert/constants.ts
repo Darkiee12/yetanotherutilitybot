@@ -26,9 +26,24 @@ const DEFAULT_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["alg", "trig_deg"],
 ];
 
+const DEFAULT_EXPRESSIONS: ReadonlyArray<readonly [string, string]> = [
+  ["5'10\" -> cm", "5'10\" -> cm (Imperial height to centimeters)"],
+  ["178 cm -> ft in", "178 cm -> ft in (Centimeters to feet & inches)"],
+  ["$100 -> VND", "$100 -> VND (US Dollar to Vietnamese Dong)"],
+  ["500,000 VND -> USD", "500,000 VND -> USD (Vietnamese Dong to US Dollar)"],
+  ["100°F -> °C", "100°F -> °C (Fahrenheit to Celsius)"],
+  ["8 lb 4 oz -> kg", "8 lb 4 oz -> kg (Pounds & ounces to kilograms)"],
+  ["2h 30m -> min", "2h 30m -> min (Compound duration to minutes)"],
+  ["30 mpg -> L/100km", "30 mpg -> L/100km (Fuel economy)"],
+  ["10 gal -> L", "10 gal -> L (US Gallons to Liters + UK alternate)"],
+  ["5 km -> mi", "5 km -> mi (Kilometers to Miles)"],
+];
+
 export const ConvertConstants = {
   COMMAND_NAME: "convert",
   SUBCOMMAND_INDEX: "index",
+  SUBCOMMAND_UNIT: "unit",
+  SUBCOMMAND_EXPRESSION: "expression",
   SUBCOMMAND_HELP: "help",
   OPTION_CATEGORY: "category",
   AUTOCOMPLETE_LIMIT: 25,
@@ -41,5 +56,10 @@ export const ConvertConstants = {
   SCIENTIFIC_LOWER_BOUND: 1e-4,
   SCIENTIFIC_FRACTION_DIGITS: 6,
   DISPLAY_SIGNIFICANT_DIGITS: 10,
+  AUTO_INVERT_RATE_THRESHOLD: 0.1,
+  EXPRESSION_MAX_INPUT_LENGTH: 64,
+  EXPRESSION_MAX_TOKENS: 16,
+  EXPRESSION_MAX_COMPOUND_TERMS: 4,
   DEFAULT_PAIRS,
+  DEFAULT_EXPRESSIONS,
 } as const;
