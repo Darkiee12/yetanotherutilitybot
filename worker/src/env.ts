@@ -17,5 +17,6 @@ export interface WorkerEnv {
   readonly DISCORD_BOT_TOKEN: string;
   readonly ANCHOR_TOKEN_SECRET: string;
   readonly DISCORD_API_BASE?: string;
+  readonly CONVERT_EXPRESSION_ENABLED?: string;
   readonly GIST_LOCK: LockObjectNamespace;
 }

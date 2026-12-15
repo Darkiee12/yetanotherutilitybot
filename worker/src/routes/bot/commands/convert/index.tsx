@@ -1,15 +1,13 @@
 import { Command, CommandOption, InitialResponder } from "conducord";
-import { DateTime, Effect, Option } from "effect";
+import { Effect } from "effect";
 import { ConvertMessage } from "@/components/convert/ConvertMessage";
 import { ConvertAutocomplete } from "@/features/convert/autocomplete";
 import { ConvertConstants } from "@/features/convert/constants";
-import { CurrencyConverter } from "@/features/convert/currency";
-import { ConvertDispatch } from "@/features/convert/dispatch";
-import { ConvertDeps } from "@/services";
+import { runUnitConversion } from "./unit";
 
 export default Command.make({
   name: ConvertConstants.SUBCOMMAND_INDEX,
-  description: "Convert a value between compatible units, currencies, bases, timezones, or colors",
+  description: "Alias for /convert unit (temporary compatibility route)",
   ackPolicy: "Immediate",
   options: {
     value: CommandOption.string({
@@ -31,29 +29,7 @@ export default Command.make({
   },
   handler: ({ options }) =>
     Effect.gen(function* () {
-      const depsOpt = yield* Effect.serviceOption(ConvertDeps);
-
-      const rateFetcher = Option.flatMap(depsOpt, (d) =>
-        Option.fromUndefinedOr(d.rateFetcher),
-      ).pipe(Option.getOrElse(() => CurrencyConverter.fetchFromFrankfurter));
-
-      const referenceUtcOpt = Option.flatMap(depsOpt, (d) =>
-        Option.fromUndefinedOr(d.referenceUtc),
-      );
-
-      const referenceUtc = Option.isSome(referenceUtcOpt)
-        ? referenceUtcOpt.value
-        : yield* DateTime.now;
-
-      const isEphemeral = Option.getOrElse(options.ephemeral, () => false);
-
-      const result = yield* ConvertDispatch.dispatchConversion(
-        options.value,
-        options.unit,
-        isEphemeral,
-        rateFetcher,
-        referenceUtc,
-      );
+      const result = yield* runUnitConversion(options.value, options.unit, options.ephemeral);
 
       yield* InitialResponder.replyUi(<ConvertMessage result={result} />);
     }),

@@ -99,7 +99,7 @@ export const MASS_UNITS: ReadonlyArray<UnitDefinition<"mass">> = [
     dimension: "mass",
     system: "Imperial",
     factorToBase: 907.184_74,
-    aliases: ["shortton", "uston"],
+    aliases: ["ton", "tons", "shortton", "uston", "us ton", "short ton"],
     priority: 9,
   }),
   linear({
@@ -109,7 +109,7 @@ export const MASS_UNITS: ReadonlyArray<UnitDefinition<"mass">> = [
     dimension: "mass",
     system: "Imperial",
     factorToBase: 1_016.046_908_8,
-    aliases: ["longton", "ukton"],
+    aliases: ["longton", "ukton", "uk ton", "long ton"],
     priority: 11,
   }),
 ];

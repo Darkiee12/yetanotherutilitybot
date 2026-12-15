@@ -211,7 +211,7 @@ const renderOverview = (): HelpEmbedContent => {
   ).join(" · ");
 
   const description = [
-    "Use `/convert index value:<input> unit:<from -> to>` to convert across all six domains:",
+    "Use `/convert unit value:<input> unit:<from -> to>` for structured pairs or `/convert expression query:<expr>` for natural expressions (e.g. `5'10\" -> cm`, `178 cm -> ft in`, `$100 -> VND`):",
     "",
     `**Physical Units** (${DIMENSION_LIST.length} categories · ${Units.all.length} units)`,
     dimSummary,
@@ -247,7 +247,7 @@ const renderDimension = (dimension: UnitDimension): HelpEmbedContent => {
 
   return {
     title: `${DIMENSION_LABELS[dimension]} (${units.length} units)`,
-    description: `${lines.join("\n")}\n\n-# Use \`/convert index value:<number> unit:<from -> to>\``,
+    description: `${lines.join("\n")}\n\n-# Use \`/convert unit value:<number> unit:<from -> to>\``,
     isError: false,
   };
 };
@@ -258,7 +258,7 @@ const renderSpecialCategory = (code: string): Option.Option<HelpEmbedContent> =>
 
     return Option.some({
       title: `Live Currency (${CurrencyCatalog.all.length} currencies)`,
-      description: `${codes}\n\n-# Live ECB/Frankfurter v2 rates cached for 1 hour · Example: \`/convert index value:100 unit:USD -> VND\``,
+      description: `${codes}\n\n-# Live ECB/Frankfurter v2 rates cached for 1 hour · Example: \`/convert unit value:100 unit:USD -> VND\``,
       isError: false,
     });
   }
@@ -268,7 +268,7 @@ const renderSpecialCategory = (code: string): Option.Option<HelpEmbedContent> =>
 
     return Option.some({
       title: `Colors (${ColorCatalog.all.length} formats)`,
-      description: `${lines.join("\n")}\n\n-# Tip: \`hex -> int\` and \`hex -> rgb\` work directly · Example: \`/convert index value:#5865F2 unit:hex -> int\``,
+      description: `${lines.join("\n")}\n\n-# Tip: \`hex -> int\` and \`hex -> rgb\` work directly · Example: \`/convert unit value:#5865F2 unit:hex -> int\``,
       isError: false,
     });
   }

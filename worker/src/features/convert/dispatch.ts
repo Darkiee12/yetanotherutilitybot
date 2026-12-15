@@ -5,6 +5,7 @@ import { ColorCatalog, ColorConversionOutcome, ColorConverter } from "./color";
 import { ComplexCatalog, ComplexConversionOutcome, ComplexConverter } from "./complex";
 import { CurrencyCatalog, CurrencyConverter } from "./currency";
 import type { CurrencyRateFetcher } from "./currency";
+import { DisplayFormatter, RegionalAlternates } from "./display-policy";
 import { ConversionOutcome, ConvertEngine } from "./engine";
 import { NumberFormatter } from "./format";
 import { PairParser, PairQuery } from "./parser";
@@ -83,11 +84,18 @@ const mapUnitOutcome = (outcome: ConversionOutcome, isEphemeral: boolean): Conve
     Success: ({ input, output, from, to, linearFactor }) => {
       const equation = NumberFormatter.formatEquation(input, output, from, to);
       const legend = NumberFormatter.formatUnitLegend(from, to);
+      const policy = DisplayFormatter.policyForUnitPair(from, to);
 
-      const description = Option.match(linearFactor, {
-        onNone: () => legend,
+      const rateLine = Option.match(linearFactor, {
+        onNone: () =>
+          DisplayFormatter.formatRateLine(from.symbol, to.symbol, 1, policy.rateLineFormat),
         onSome: (factor) =>
-          `1 ${from.symbol} = ${NumberFormatter.format(factor)} ${to.symbol}\n${legend}`,
+          DisplayFormatter.formatRateLine(from.symbol, to.symbol, factor, policy.rateLineFormat),
+      });
+
+      const description = Option.match(rateLine, {
+        onNone: () => legend,
+        onSome: (line) => `${line}\n${legend}`,
       });
 
       return ConvertResult.Success({ title: equation, description, isEphemeral });
@@ -124,20 +132,31 @@ const dispatchPair = (
       rateFetcher,
     ).pipe(
       Effect.map((result) => {
-        const title = NumberFormatter.formatCurrencyEquation(
+        const fromFormatted = DisplayFormatter.formatFixedMinorUnits(
           result.input,
-          result.output,
-          result.from,
-          result.to,
+          result.from.minorUnits,
         );
 
+        const toPolicy = DisplayFormatter.policyForCurrency(result.to);
+        const toFormatted = DisplayFormatter.formatValue(result.output, toPolicy.valueFormat);
+        const title = `${fromFormatted} ${result.from.code} = ${toFormatted} ${result.to.code}`;
         const legend = NumberFormatter.formatCurrencyLegend(result.from, result.to, result.date);
 
-        const factorLine = `1 ${result.from.code} = ${NumberFormatter.format(result.rate)} ${result.to.code}`;
+        const rateLine = DisplayFormatter.formatRateLine(
+          result.from.code,
+          result.to.code,
+          result.rate,
+          toPolicy.rateLineFormat,
+        );
+
+        const description = Option.match(rateLine, {
+          onNone: () => legend,
+          onSome: (line) => `${line}\n${legend}`,
+        });
 
         return ConvertResult.Success({
           title,
-          description: `${factorLine}\n${legend}`,
+          description,
           isEphemeral,
         });
       }),
@@ -272,7 +291,83 @@ const dispatchPair = (
       onSome: (pair) => ConvertEngine.convertPair(parsedNumber.value, pair),
     });
 
-    return Effect.succeed(mapUnitOutcome(outcome, isEphemeral));
+    const mapped = mapUnitOutcome(outcome, isEphemeral);
+
+    if (
+      RegionalAlternates.isBareUsDefaultToken(left) ||
+      RegionalAlternates.isBareUsDefaultToken(right)
+    ) {
+      return Effect.succeed(
+        ConvertResult.$match(mapped, {
+          Error: () => mapped,
+          Success: ({ title, description, isEphemeral: eph, embedColor }) => {
+            const altLine = RegionalAlternates.isBareUsDefaultToken(left)
+              ? RegionalAlternates.ukCounterpartForUnit(leftUnit.value.code).pipe(
+                  Option.flatMap((ukFrom) =>
+                    Units.sameDimension(ukFrom, rightUnit.value).pipe(
+                      Option.map((pair) => ConvertEngine.convertPair(parsedNumber.value, pair)),
+                    ),
+                  ),
+                  Option.flatMap((altOutcome) =>
+                    ConversionOutcome.$match(altOutcome, {
+                      Success: ({ output, from: altFrom, to: altTo }) =>
+                        Option.some(
+                          `-# UK Imperial (${altFrom.name}): ${DisplayFormatter.formatAdaptiveNumber(output)} ${altTo.symbol}`,
+                        ),
+                      InvalidSyntax: () => Option.none(),
+                      UnknownUnit: () => Option.none(),
+                      IncompatibleDimensions: () => Option.none(),
+                      InvalidValue: () => Option.none(),
+                      InvalidValueType: () => Option.none(),
+                    }),
+                  ),
+                )
+              : RegionalAlternates.ukCounterpartForUnit(rightUnit.value.code).pipe(
+                  Option.flatMap((ukTo) =>
+                    Units.sameDimension(leftUnit.value, ukTo).pipe(
+                      Option.map((pair) => ConvertEngine.convertPair(parsedNumber.value, pair)),
+                    ),
+                  ),
+                  Option.flatMap((altOutcome) =>
+                    ConversionOutcome.$match(altOutcome, {
+                      Success: ({ output, to: altTo }) =>
+                        Option.some(
+                          `-# UK Imperial (${altTo.name}): ${DisplayFormatter.formatAdaptiveNumber(output)} ${altTo.symbol}`,
+                        ),
+                      InvalidSyntax: () => Option.none(),
+                      UnknownUnit: () => Option.none(),
+                      IncompatibleDimensions: () => Option.none(),
+                      InvalidValue: () => Option.none(),
+                      InvalidValueType: () => Option.none(),
+                    }),
+                  ),
+                );
+
+            const fullDesc = Option.match(altLine, {
+              onNone: () => description,
+              onSome: (line) => `${description}\n${line}`,
+            });
+
+            if (embedColor === undefined) {
+              return ConvertResult.Success({
+                title,
+                description: fullDesc,
+                isEphemeral: eph,
+              });
+            }
+
+            return ConvertResult.Success({
+              title,
+              description: fullDesc,
+              isEphemeral: eph,
+              embedColor,
+            });
+          },
+        }),
+      );
+    }
+
+    return Effect.succeed(mapped);
   }
 
   const leftDesc = describeToken(left);

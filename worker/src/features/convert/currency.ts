@@ -63,9 +63,36 @@ export interface CurrencyDefinition {
   readonly code: CurrencyCode;
   readonly symbol: string;
   readonly name: string;
+  readonly minorUnits: number;
   readonly priority: number;
   readonly aliases: ReadonlyArray<string>;
 }
+
+const ZERO_MINOR_UNIT_CODES = new Set<CurrencyCode>([
+  "JPY",
+  "VND",
+  "KRW",
+  "IDR",
+  "HUF",
+  "ISK",
+  "CLP",
+  "KHR",
+  "LAK",
+]);
+
+const THREE_MINOR_UNIT_CODES = new Set<CurrencyCode>(["KWD", "BHD", "OMR", "JOD"]);
+
+const resolveMinorUnits = (code: CurrencyCode): number => {
+  if (ZERO_MINOR_UNIT_CODES.has(code)) {
+    return 0;
+  }
+
+  if (THREE_MINOR_UNIT_CODES.has(code)) {
+    return 3;
+  }
+
+  return 2;
+};
 
 const currency = (spec: {
   readonly code: CurrencyCode;
@@ -77,6 +104,7 @@ const currency = (spec: {
   code: spec.code,
   symbol: spec.symbol,
   name: spec.name,
+  minorUnits: resolveMinorUnits(spec.code),
   priority: spec.priority,
   aliases: spec.aliases ?? [],
 });
@@ -320,6 +348,57 @@ export type CurrencyRateFetcher = (
 const FRANKFURTER_BASE_URL = "https://api.frankfurter.dev/v2/rate";
 const CURRENCY_CACHE_NAME = "yaub-convert-currency-v2";
 const CACHE_TTL_SECONDS = 3600;
+const ISOLATE_CACHE_TTL_MS = 3_600_000;
+
+interface IsolateRateEntry {
+  readonly rate: FrankfurterRate;
+  readonly expiresAtMs: number;
+}
+
+const ISOLATE_RATE_CACHE = new Map<string, IsolateRateEntry>();
+
+const rateCacheKey = (from: CurrencyCode, to: CurrencyCode): string => `${from}->${to}`;
+
+const seedCachedRate = (from: CurrencyCode, to: CurrencyCode, rate: FrankfurterRate): void => {
+  const expiresAtMs = Date.now() + ISOLATE_CACHE_TTL_MS;
+
+  ISOLATE_RATE_CACHE.set(rateCacheKey(from, to), { rate, expiresAtMs });
+
+  if (rate.rate > 0 && Number.isFinite(rate.rate)) {
+    ISOLATE_RATE_CACHE.set(rateCacheKey(to, from), {
+      rate: {
+        date: rate.date,
+        base: to,
+        quote: from,
+        rate: 1 / rate.rate,
+      },
+      expiresAtMs,
+    });
+  }
+};
+
+const getCachedRate = (from: CurrencyCode, to: CurrencyCode): Option.Option<FrankfurterRate> => {
+  if (from === to) {
+    return Option.some({
+      date: new Date().toISOString().slice(0, 10),
+      base: from,
+      quote: to,
+      rate: 1,
+    });
+  }
+
+  const entry = ISOLATE_RATE_CACHE.get(rateCacheKey(from, to));
+
+  if (entry === undefined || entry.expiresAtMs <= Date.now()) {
+    return Option.none();
+  }
+
+  return Option.some(entry.rate);
+};
+
+const clearCachedRates = (): void => {
+  ISOLATE_RATE_CACHE.clear();
+};
 
 const openRateCache = (): Effect.Effect<Option.Option<Cache>> =>
   Effect.tryPromise({
@@ -397,6 +476,8 @@ const fetchFromFrankfurter: CurrencyRateFetcher = (from, to) =>
       }).pipe(Effect.ignore);
     }
 
+    seedCachedRate(from, to, parsed);
+
     return parsed;
   });
 
@@ -442,4 +523,7 @@ export const CurrencyCatalog = {
 export const CurrencyConverter = {
   convert,
   fetchFromFrankfurter,
+  getCachedRate,
+  seedCachedRate,
+  clearCachedRates,
 } as const;
